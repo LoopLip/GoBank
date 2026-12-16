@@ -57,6 +57,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	history := service.NewHistory(postgres.NewHistory(pool), accounts, cfg.Transfer)
 	handler.HistoryRoutes(router, history, transfers, tokens)
 	handler.AdminMovementRoutes(router, service.NewAdminMovements(runner, postgres.Ledger{}), tokens)
+	handler.ReconciliationRoute(router, postgres.NewReconciler(pool), tokens)
 	ln, err := net.Listen("tcp", ":"+strconv.Itoa(c.Port))
 	if err != nil {
 		return err

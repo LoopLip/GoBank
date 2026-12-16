@@ -157,6 +157,7 @@ func TestTransfers(t *testing.T) {
 		t.Fatal("returned rolled-back operation")
 	}
 	assertState(t, 6000, 3000, 1000, 3)
+	assertConsistent(t, pool)
 	_, err = owner.Exec(ctx, "ALTER TABLE accounts DROP CONSTRAINT test_reject_balance")
 	check(t, err)
 
@@ -282,4 +283,5 @@ func TestTransfers(t *testing.T) {
 		t.Fatal("missing original operation after lost response")
 	}
 	assertState(t, 500, 9500, 0, 9)
+	assertConsistent(t, otherPool)
 }

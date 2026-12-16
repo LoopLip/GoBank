@@ -207,4 +207,5 @@ func TestAdminMovements(t *testing.T) {
 		check(t, <-replies)
 	}
 	assertState(1500, 10, 1510, 8)
+	assertConsistent(t, pool)
 }
