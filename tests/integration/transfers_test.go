@@ -53,31 +53,19 @@ func TestTransfers(t *testing.T) {
 	var system string
 	check(t, pool.QueryRow(ctx, "SELECT id FROM accounts WHERE account_type='system'").Scan(&system))
 
-	// Fund the fixture through a balanced journal entry.
-	check(t, runner.Write(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		src, dst, at, err := ledger.LockPair(ctx, tx, system, a.ID)
-		if err != nil {
-			return err
-		}
-		op := domain.Operation{ID: uuid.NewString(), Type: domain.TopUp, SourceAccountID: system,
-			DestinationAccountID: a.ID, Amount: 10000, Currency: domain.RUB, InitiatedBy: admin.ID, CreatedAt: at}
-		x, y, err := op.Balances(src, dst)
-		if err != nil {
-			return err
-		}
-		return ledger.Post(ctx, tx, op, x, y)
-	}))
+	_, err = service.NewAdminMovements(runner, ledger).TopUp(ctx, admin.ID, a.ID, 10000, "fund")
+	check(t, err)
 
 	assertState := func(t *testing.T, first, second, third int64, operations int) {
 		t.Helper()
 		const query = `
  SELECT
    (SELECT count(*) FROM operations)=$1::bigint
-   AND (SELECT count(*) FROM idempotency_keys)=$1::bigint-1
+   AND (SELECT count(*) FROM idempotency_keys)=$1::bigint
    AND NOT EXISTS (
      SELECT 1 FROM operations o LEFT JOIN idempotency_keys k
        ON k.operation_id=o.id AND k.actor_id=o.initiated_by AND k.operation_type=o.operation_type
-     WHERE o.operation_type='transfer' AND k.id IS NULL
+     WHERE k.id IS NULL
    )
    AND (SELECT count(*) FROM ledger_entries)=2*$1::bigint
    AND (SELECT sum(balance) FROM accounts)=0

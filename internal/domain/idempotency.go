@@ -37,14 +37,20 @@ func ReserveTransfer(op Operation, key string) (Reservation, error) {
 	if err := ValidateMovement(op.InitiatedBy, op.SourceAccountID, op.DestinationAccountID, op.Amount); err != nil {
 		return Reservation{}, err
 	}
-	data := []byte("v1\x00transfer\x00RUB\x00")
-	for _, s := range []string{op.InitiatedBy, op.SourceAccountID, op.DestinationAccountID} {
+	return reservation(op, key, op.InitiatedBy, op.SourceAccountID, op.DestinationAccountID)
+}
+
+func reservation(op Operation, key string, ids ...string) (Reservation, error) {
+	data := []byte("v1\x00" + op.Type + "\x00RUB\x00")
+	for _, s := range ids {
 		id, err := uuid.Parse(s)
 		if err != nil {
 			return Reservation{}, ErrInvalidOperation
 		}
 		data = append(data, id[:]...)
 	}
-	data = binary.BigEndian.AppendUint64(data, uint64(op.Amount))
+	if op.Type != Reversal {
+		data = binary.BigEndian.AppendUint64(data, uint64(op.Amount))
+	}
 	return Reservation{ActorID: op.InitiatedBy, Type: op.Type, Key: key, Fingerprint: sha256.Sum256(data), OperationID: op.ID}, nil
 }
