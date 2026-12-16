@@ -16,6 +16,7 @@ import (
 	"github.com/LoopLip/GoBank/internal/config"
 	"github.com/LoopLip/GoBank/internal/database"
 	"github.com/LoopLip/GoBank/internal/handler"
+	"github.com/LoopLip/GoBank/internal/observability"
 	"github.com/LoopLip/GoBank/internal/repository/postgres"
 	"github.com/LoopLip/GoBank/internal/service"
 )
@@ -48,11 +49,12 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	router := handler.Router(logger, c.WriteTimeout-c.WriteTimeout/10, pool.Ping)
+	metrics := observability.New()
+	router := handler.MonitoredRouter(logger, c.WriteTimeout-c.WriteTimeout/10, pool.Ping, metrics)
 	handler.UserRoutes(router, users, tokens)
 	accounts := service.NewAccounts(postgres.NewAccounts(pool))
 	handler.AccountRoutes(router, accounts, tokens)
-	runner := database.NewRunner(pool, cfg.TransactionTimeout, cfg.TransactionMaxRetries)
+	runner := database.NewRunner(pool, cfg.TransactionTimeout, cfg.TransactionMaxRetries).WithObserver(metrics)
 	transfers := service.NewTransfers(runner, postgres.Ledger{}, cfg.Transfer)
 	history := service.NewHistory(postgres.NewHistory(pool), accounts, cfg.Transfer)
 	handler.HistoryRoutes(router, history, transfers, tokens)

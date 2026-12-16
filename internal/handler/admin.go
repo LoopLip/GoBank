@@ -101,6 +101,9 @@ func writeMovement(w http.ResponseWriter, result service.MovementResult, err err
 		return
 	}
 	status := http.StatusCreated
+	if out, ok := w.(*trackedResponse); ok {
+		out.operationID = result.ID
+	}
 	if result.Replayed {
 		status = http.StatusOK
 	}

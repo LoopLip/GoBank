@@ -10,6 +10,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
+
+	"github.com/LoopLip/GoBank/internal/observability"
 )
 
 const maxBody = 1 << 20
@@ -27,6 +29,9 @@ func respond(w http.ResponseWriter, status int, v any) {
 }
 
 func fail(w http.ResponseWriter, status int, code, message string) {
+	if out, ok := w.(*trackedResponse); ok {
+		out.code = code
+	}
 	respond(w, status, Problem{code, message, w.Header().Get("X-Request-ID")})
 }
 
@@ -35,8 +40,13 @@ func unavailable(w http.ResponseWriter) {
 }
 
 func Router(log *slog.Logger, timeout time.Duration, ping func(context.Context) error) *chi.Mux {
+	return MonitoredRouter(log, timeout, ping, observability.New())
+}
+
+func MonitoredRouter(log *slog.Logger, timeout time.Duration, ping func(context.Context) error, metrics *observability.Metrics) *chi.Mux {
 	r := chi.NewRouter()
-	r.Use(requests(log, timeout))
+	r.Use(requests(log, timeout, metrics))
+	r.Method("GET", "/metrics", metrics.Handler)
 	r.NotFound(func(w http.ResponseWriter, _ *http.Request) { fail(w, 404, "NOT_FOUND", "Route not found") })
 	r.MethodNotAllowed(func(w http.ResponseWriter, _ *http.Request) { fail(w, 405, "METHOD_NOT_ALLOWED", "Method not allowed") })
 	r.Get("/health/live", func(w http.ResponseWriter, _ *http.Request) {
@@ -54,14 +64,19 @@ func Router(log *slog.Logger, timeout time.Duration, ping func(context.Context) 
 	return r
 }
 
-func requests(log *slog.Logger, timeout time.Duration) func(http.Handler) http.Handler {
+type trackedResponse struct {
+	middleware.WrapResponseWriter
+	code, operationID string
+}
+
+func requests(log *slog.Logger, timeout time.Duration, metrics *observability.Metrics) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			start := time.Now()
 			id := rand.Text()
 			w.Header().Set("X-Request-ID", id)
 			w.Header().Set("X-Content-Type-Options", "nosniff")
-			out := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
+			out := &trackedResponse{WrapResponseWriter: middleware.NewWrapResponseWriter(w, r.ProtoMajor)}
 			ctx, cancel := context.WithTimeout(r.Context(), timeout)
 			defer cancel()
 			defer func() {
@@ -77,7 +92,9 @@ func requests(log *slog.Logger, timeout time.Duration) func(http.Handler) http.H
 				if failed || out.Status() >= 500 {
 					level = slog.LevelError
 				}
-				log.Log(ctx, level, "http request", "request_id", id, "method", r.Method, "route", route, "status_code", out.Status(), "duration", time.Since(start), "panic", failed)
+				duration := time.Since(start)
+				kind := metrics.Request(r.Method, route, out.Status(), out.code, duration)
+				log.Log(ctx, level, "http request", "request_id", id, "method", r.Method, "route", route, "status_code", out.Status(), "duration", duration, "panic", failed, "error", out.code, "operation_type", kind, "operation_id", out.operationID)
 			}()
 			if r.ContentLength > maxBody {
 				fail(out, 413, "CONTENT_TOO_LARGE", "Request body too large")

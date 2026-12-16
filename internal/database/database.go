@@ -34,14 +34,24 @@ func Open(ctx context.Context, c config.Database) (*pgxpool.Pool, error) {
 	return pool, nil
 }
 
+type Observer interface {
+	Transaction(duration time.Duration, retry, dbError bool)
+}
+
 type Runner struct {
-	pool    *pgxpool.Pool
-	timeout time.Duration
-	retries int
+	observer Observer
+	pool     *pgxpool.Pool
+	timeout  time.Duration
+	retries  int
 }
 
 func NewRunner(pool *pgxpool.Pool, timeout time.Duration, retries int) *Runner {
-	return &Runner{pool, timeout, retries}
+	return &Runner{pool: pool, timeout: timeout, retries: retries}
+}
+
+func (r *Runner) WithObserver(o Observer) *Runner {
+	r.observer = o
+	return r
 }
 
 // Write may re-run fn after a confirmed database abort. Keep external effects outside fn.
@@ -49,9 +59,14 @@ func (r *Runner) Write(ctx context.Context, fn func(context.Context, pgx.Tx) err
 	ctx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
 	for attempt := 0; ; attempt++ {
+		start := time.Now()
 		err := r.once(ctx, fn)
 		var pgErr *pgconn.PgError
-		if attempt >= r.retries || !errors.As(err, &pgErr) || (pgErr.Code != "40001" && pgErr.Code != "40P01") {
+		dbError := errors.As(err, &pgErr)
+		if r.observer != nil {
+			r.observer.Transaction(time.Since(start), attempt > 0, dbError)
+		}
+		if attempt >= r.retries || !dbError || (pgErr.Code != "40001" && pgErr.Code != "40P01") {
 			return err
 		}
 		select {
