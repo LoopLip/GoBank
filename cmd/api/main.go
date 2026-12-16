@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/LoopLip/GoBank/internal/config"
+	"github.com/LoopLip/GoBank/internal/database"
 	"github.com/LoopLip/GoBank/internal/handler"
 )
 
@@ -24,7 +25,7 @@ func main() {
 	}
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.LogLevel}))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	err = run(ctx, cfg.HTTP, logger)
+	err = run(ctx, cfg, logger)
 	stop()
 	if err != nil {
 		logger.Error("HTTP server failed", "error", err)
@@ -32,13 +33,19 @@ func main() {
 	}
 }
 
-func run(ctx context.Context, c config.HTTP, logger *slog.Logger) error {
+func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
+	pool, err := database.Open(ctx, cfg.DB)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	c := cfg.HTTP
 	ln, err := net.Listen("tcp", ":"+strconv.Itoa(c.Port))
 	if err != nil {
 		return err
 	}
 	server := &http.Server{
-		Handler:     handler.Router(logger, c.WriteTimeout-c.WriteTimeout/10, nil),
+		Handler:     handler.Router(logger, c.WriteTimeout-c.WriteTimeout/10, pool.Ping),
 		ReadTimeout: c.ReadTimeout, ReadHeaderTimeout: c.ReadHeaderTimeout,
 		WriteTimeout: c.WriteTimeout, IdleTimeout: c.IdleTimeout,
 		ErrorLog: slog.NewLogLogger(logger.Handler(), slog.LevelError),
