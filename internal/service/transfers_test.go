@@ -1,0 +1,74 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/LoopLip/GoBank/internal/domain"
+)
+
+type transferFixture struct {
+	source, destination         domain.Account
+	lockErr, postErr, commitErr error
+	posted                      bool
+}
+
+func (f *transferFixture) Write(ctx context.Context, fn func(context.Context, pgx.Tx) error) error {
+	if err := fn(ctx, nil); err != nil {
+		return err
+	}
+	return f.commitErr
+}
+
+func (f *transferFixture) LockPair(context.Context, pgx.Tx, string, string) (domain.Account, domain.Account, time.Time, error) {
+	return f.source, f.destination, time.Now().UTC(), f.lockErr
+}
+
+func (f *transferFixture) Post(context.Context, pgx.Tx, domain.Operation, int64, int64) error {
+	f.posted = true
+	return f.postErr
+}
+
+func TestTransferFailure(t *testing.T) {
+	actor, from, to := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	failure := errors.New("database failure")
+	for _, tc := range []struct {
+		name   string
+		amount int64
+		want   error
+		posted bool
+	}{
+		{"below configured minimum", 9, domain.ErrInvalidAmount, false},
+		{"above configured maximum", 101, domain.ErrInvalidAmount, false},
+		{"lock", 10, failure, false},
+		{"max balance", 10, domain.ErrBalanceLimit, false},
+		{"post", 10, failure, true},
+		{"commit", 100, failure, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &transferFixture{
+				source:      domain.Account{ID: from, UserID: actor, Type: "user", Currency: domain.RUB, Balance: 100},
+				destination: domain.Account{ID: to, UserID: actor, Type: "user", Currency: domain.RUB},
+			}
+			switch tc.name {
+			case "lock":
+				f.lockErr = failure
+			case "max balance":
+				f.destination.Balance = domain.MaxUserBalance
+			case "post":
+				f.postErr = failure
+			case "commit":
+				f.commitErr = failure
+			}
+			op, err := NewTransfers(f, f, 10, 100).Transfer(t.Context(), actor, from, to, tc.amount)
+			if !errors.Is(err, tc.want) || op != (domain.Operation{}) || f.posted != tc.posted {
+				t.Fatalf("error %v, posted %v, result %v", err, f.posted, op)
+			}
+		})
+	}
+}

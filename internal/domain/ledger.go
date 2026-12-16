@@ -52,16 +52,25 @@ func validID(s string) bool {
 	return err == nil && id != uuid.Nil && id.String() == s
 }
 
-func (op Operation) Validate() error {
-	if op.Amount < 1 || op.Amount > MaxAmount {
+func ValidateMovement(actor, source, destination string, amount int64) error {
+	if amount < 1 || amount > MaxAmount {
 		return ErrInvalidAmount
 	}
-	if !validID(op.ID) || !validID(op.InitiatedBy) || !validID(op.SourceAccountID) || !validID(op.DestinationAccountID) ||
-		op.Currency != RUB || op.CreatedAt.IsZero() {
+	if !validID(actor) || !validID(source) || !validID(destination) {
 		return ErrInvalidOperation
 	}
-	if op.SourceAccountID == op.DestinationAccountID {
+	if source == destination {
 		return ErrSameAccount
+	}
+	return nil
+}
+
+func (op Operation) Validate() error {
+	if err := ValidateMovement(op.InitiatedBy, op.SourceAccountID, op.DestinationAccountID, op.Amount); err != nil {
+		return err
+	}
+	if !validID(op.ID) || op.Currency != RUB || op.CreatedAt.IsZero() {
+		return ErrInvalidOperation
 	}
 	switch op.Type {
 	case Transfer, TopUp:
