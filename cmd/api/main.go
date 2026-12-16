@@ -12,9 +12,12 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/LoopLip/GoBank/internal/auth"
 	"github.com/LoopLip/GoBank/internal/config"
 	"github.com/LoopLip/GoBank/internal/database"
 	"github.com/LoopLip/GoBank/internal/handler"
+	"github.com/LoopLip/GoBank/internal/repository/postgres"
+	"github.com/LoopLip/GoBank/internal/service"
 )
 
 func main() {
@@ -40,12 +43,19 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	}
 	defer pool.Close()
 	c := cfg.HTTP
+	tokens := auth.NewTokens(cfg.JWT)
+	users, err := service.NewUsers(postgres.NewUsers(pool), tokens)
+	if err != nil {
+		return err
+	}
+	router := handler.Router(logger, c.WriteTimeout-c.WriteTimeout/10, pool.Ping)
+	handler.UserRoutes(router, users, tokens)
 	ln, err := net.Listen("tcp", ":"+strconv.Itoa(c.Port))
 	if err != nil {
 		return err
 	}
 	server := &http.Server{
-		Handler:     handler.Router(logger, c.WriteTimeout-c.WriteTimeout/10, pool.Ping),
+		Handler:     router,
 		ReadTimeout: c.ReadTimeout, ReadHeaderTimeout: c.ReadHeaderTimeout,
 		WriteTimeout: c.WriteTimeout, IdleTimeout: c.IdleTimeout,
 		ErrorLog: slog.NewLogLogger(logger.Handler(), slog.LevelError),
