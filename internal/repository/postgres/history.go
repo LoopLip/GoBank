@@ -44,17 +44,26 @@ func (h *History) Usage(ctx context.Context, actor, id string) (int64, time.Time
 }
 
 func (h *History) Operations(ctx context.Context, actor string, admin bool, f domain.HistoryFilter) ([]domain.Operation, error) {
-	const query = `SELECT o.id,o.operation_type,o.source_account_id,o.destination_account_id,o.amount,
+	const fields = `o.id,o.operation_type,o.source_account_id,o.destination_account_id,o.amount,
  o.currency,o.initiated_by,coalesce(o.original_operation_id::text,''),o.created_at
- FROM operations o
- WHERE ($1::boolean OR EXISTS (SELECT 1 FROM accounts a
-     WHERE a.user_id=$2 AND a.id IN (o.source_account_id,o.destination_account_id)))
- AND ($3::text='' OR o.operation_type=$3)
- AND ($4::timestamptz IS NULL OR o.created_at >= $4)
- AND ($5::timestamptz IS NULL OR o.created_at < $5)
- AND ($6::text='' OR o.id=nullif($6,'')::uuid)
- ORDER BY o.created_at DESC,o.id DESC LIMIT $7 OFFSET $8`
-	rows, err := h.pool.Query(ctx, query, admin, actor, f.Type, f.From, f.To, f.ID, f.Limit, f.Offset)
+ FROM operations o `
+	const filters = `
+ WHERE ($1::text='' OR o.operation_type=$1)
+ AND ($2::timestamptz IS NULL OR o.created_at >= $2)
+ AND ($3::timestamptz IS NULL OR o.created_at < $3)
+ AND ($4::text='' OR o.id=nullif($4,'')::uuid)
+ ORDER BY o.created_at DESC,o.id DESC LIMIT $5 OFFSET $6`
+	args := []any{f.Type, f.From, f.To, f.ID, f.Limit, f.Offset}
+	query := "SELECT " + fields + filters
+	if !admin {
+		// Start at the owner's accounts. DISTINCT collapses both sides of
+		// a transfer between two accounts belonging to the same user.
+		query = "SELECT DISTINCT " + fields + `
+ JOIN accounts a ON a.user_id=$7 AND
+ (a.id=o.source_account_id OR a.id=o.destination_account_id)` + filters
+		args = append(args, actor)
+	}
+	rows, err := h.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
