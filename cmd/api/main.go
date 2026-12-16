@@ -1,10 +1,19 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"log/slog"
+	"net"
+	"net/http"
 	"os"
+	"os/signal"
+	"strconv"
+	"syscall"
+	"time"
 
 	"github.com/LoopLip/GoBank/internal/config"
+	"github.com/LoopLip/GoBank/internal/handler"
 )
 
 func main() {
@@ -14,5 +23,51 @@ func main() {
 		os.Exit(1)
 	}
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.LogLevel}))
-	logger.Info("configuration loaded", "environment", cfg.Environment, "port", cfg.HTTP.Port)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err = run(ctx, cfg.HTTP, logger)
+	stop()
+	if err != nil {
+		logger.Error("HTTP server failed", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, c config.HTTP, logger *slog.Logger) error {
+	ln, err := net.Listen("tcp", ":"+strconv.Itoa(c.Port))
+	if err != nil {
+		return err
+	}
+	server := &http.Server{
+		Handler:     handler.Router(logger, c.WriteTimeout-c.WriteTimeout/10, nil),
+		ReadTimeout: c.ReadTimeout, ReadHeaderTimeout: c.ReadHeaderTimeout,
+		WriteTimeout: c.WriteTimeout, IdleTimeout: c.IdleTimeout,
+		ErrorLog: slog.NewLogLogger(logger.Handler(), slog.LevelError),
+	}
+	logger.Info("HTTP listening", "port", c.Port)
+	return serve(ctx, server, ln, c.ShutdownTimeout)
+}
+
+func serve(ctx context.Context, server *http.Server, ln net.Listener, timeout time.Duration) error {
+	// Keep active requests alive until the drain deadline.
+	base, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	server.BaseContext = func(net.Listener) context.Context { return base }
+	done := make(chan error, 1)
+	go func() { done <- server.Serve(ln) }()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+	}
+	drain, stop := context.WithTimeout(context.Background(), timeout)
+	defer stop()
+	err := server.Shutdown(drain)
+	if err != nil {
+		cancel()
+		err = errors.Join(err, server.Close())
+	}
+	if serveErr := <-done; !errors.Is(serveErr, http.ErrServerClosed) {
+		return errors.Join(err, serveErr)
+	}
+	return err
 }
