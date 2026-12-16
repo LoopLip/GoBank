@@ -27,7 +27,7 @@ import (
 
 const image = "postgres@sha256:266d3c257594e195b309ae9d1805e54c788f1d7b375f56bf6c367aac6c917e7b"
 
-func check(t *testing.T, err error) {
+func check(t testing.TB, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatal(err)
@@ -42,7 +42,7 @@ func state(t *testing.T, err error, code string) {
 	}
 }
 
-func testPool(t *testing.T) *pgxpool.Pool {
+func testPool(t testing.TB) *pgxpool.Pool {
 	t.Helper()
 	ctx := t.Context()
 	container, err := postgres.Run(ctx, image, postgres.WithPassword(rand.Text()), postgres.BasicWaitStrategies())

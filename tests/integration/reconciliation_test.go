@@ -25,7 +25,7 @@ import (
 	"github.com/LoopLip/GoBank/internal/service"
 )
 
-func assertConsistent(t *testing.T, pool *pgxpool.Pool) {
+func assertConsistent(t testing.TB, pool *pgxpool.Pool) {
 	t.Helper()
 	report, err := postgres.NewReconciler(pool).Check(t.Context())
 	check(t, err)

@@ -26,7 +26,7 @@ import (
 	"github.com/LoopLip/GoBank/internal/service"
 )
 
-func applicationPool(t *testing.T, owner *pgxpool.Pool) *pgxpool.Pool {
+func applicationPool(t testing.TB, owner *pgxpool.Pool) *pgxpool.Pool {
 	t.Helper()
 	ctx := t.Context()
 	_, err := owner.Exec(ctx, "CREATE ROLE gobank_app")
