@@ -32,9 +32,10 @@ func (Ledger) LockPair(ctx context.Context, tx pgx.Tx, source, destination strin
 		if err != nil {
 			return a, b, at, err
 		}
-		if account.ID == source {
+		switch account.ID {
+		case source:
 			a = account
-		} else if account.ID == destination {
+		case destination:
 			b = account
 		}
 	}

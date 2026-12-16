@@ -54,7 +54,7 @@ func testPool(t testing.TB) *pgxpool.Pool {
 	check(t, err)
 	t.Cleanup(pool.Close)
 	db := stdlib.OpenDBFromPool(pool)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	provider, err := goose.NewProvider(goose.DialectPostgres, db, os.DirFS("../../migrations"))
 	check(t, err)
 	applied, err := provider.Up(ctx)

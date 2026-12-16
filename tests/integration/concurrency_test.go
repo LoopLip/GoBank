@@ -140,7 +140,7 @@ func TestSnapshotIsolation(t *testing.T) {
 		t.Run(string(level), func(t *testing.T) {
 			tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: level, AccessMode: pgx.ReadOnly})
 			check(t, err)
-			defer tx.Rollback(ctx)
+			defer func() { _ = tx.Rollback(ctx) }()
 			read := func() int {
 				var count int
 				check(t, tx.QueryRow(ctx, "SELECT count(*) FROM users").Scan(&count))

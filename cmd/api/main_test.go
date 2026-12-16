@@ -20,7 +20,7 @@ func TestShutdown(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer ln.Close()
+			defer func() { _ = ln.Close() }()
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			draining := make(chan struct{})
@@ -41,7 +41,7 @@ func TestShutdown(t *testing.T) {
 			client := http.Client{Timeout: 4 * time.Second}
 			resp, getErr := client.Get("http://" + ln.Addr().String())
 			if resp != nil {
-				defer resp.Body.Close()
+				defer func() { _ = resp.Body.Close() }()
 			}
 			if !force && (getErr != nil || resp.StatusCode != 204) {
 				t.Fatalf("request failed: %v", getErr)
