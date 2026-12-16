@@ -8,10 +8,12 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/LoopLip/GoBank/internal/domain"
 )
 
 const (
-	MaxAmount     = 100_000_000
+	MaxAmount     = domain.MaxAmount
 	MaxDailyLimit = 500_000_000
 )
 
