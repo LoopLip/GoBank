@@ -15,9 +15,10 @@ import (
 )
 
 func AccountRoutes(r chi.Router, accounts *service.Accounts, tokens auth.Tokens) {
-	r.Route("/api/v1/accounts", func(r chi.Router) {
+	const base = "/api/v1/accounts"
+	r.Group(func(r chi.Router) {
 		r.Use(Authenticate(tokens))
-		r.Post("/", func(w http.ResponseWriter, r *http.Request) {
+		r.Post(base, func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.RawQuery != "" {
 				invalidAccountRequest(w)
 				return
@@ -41,7 +42,7 @@ func AccountRoutes(r chi.Router, accounts *service.Accounts, tokens auth.Tokens)
 			w.Header().Set("Location", "/api/v1/accounts/"+a.ID)
 			respond(w, 201, a)
 		})
-		r.Get("/", func(w http.ResponseWriter, r *http.Request) {
+		r.Get(base, func(w http.ResponseWriter, r *http.Request) {
 			limit, offset, ok := page(r.URL.RawQuery)
 			if !ok {
 				invalidAccountRequest(w)
@@ -59,8 +60,8 @@ func AccountRoutes(r chi.Router, accounts *service.Accounts, tokens auth.Tokens)
 			}
 			respond(w, 200, map[string]any{"items": items, "limit": limit, "offset": offset})
 		})
-		r.Get("/{id}", accountDetail(accounts, false))
-		r.Get("/{id}/balance", accountDetail(accounts, true))
+		r.Get(base+"/{id}", accountDetail(accounts, false))
+		r.Get(base+"/{id}/balance", accountDetail(accounts, true))
 	})
 }
 

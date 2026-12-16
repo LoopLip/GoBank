@@ -50,8 +50,12 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	}
 	router := handler.Router(logger, c.WriteTimeout-c.WriteTimeout/10, pool.Ping)
 	handler.UserRoutes(router, users, tokens)
-	handler.AccountRoutes(router, service.NewAccounts(postgres.NewAccounts(pool)), tokens)
+	accounts := service.NewAccounts(postgres.NewAccounts(pool))
+	handler.AccountRoutes(router, accounts, tokens)
 	runner := database.NewRunner(pool, cfg.TransactionTimeout, cfg.TransactionMaxRetries)
+	transfers := service.NewTransfers(runner, postgres.Ledger{}, cfg.Transfer)
+	history := service.NewHistory(postgres.NewHistory(pool), accounts, cfg.Transfer)
+	handler.HistoryRoutes(router, history, transfers, tokens)
 	handler.AdminMovementRoutes(router, service.NewAdminMovements(runner, postgres.Ledger{}), tokens)
 	ln, err := net.Listen("tcp", ":"+strconv.Itoa(c.Port))
 	if err != nil {

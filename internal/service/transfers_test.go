@@ -16,6 +16,12 @@ type transferFixture struct {
 	source, destination         domain.Account
 	lockErr, postErr, commitErr error
 	posted                      bool
+	spent                       int64
+	spentErr                    error
+}
+
+func (f *transferFixture) Spent(context.Context, pgx.Tx, string, time.Time) (int64, error) {
+	return f.spent, f.spentErr
 }
 
 func (f *transferFixture) Reserve(context.Context, pgx.Tx, domain.Reservation) (*domain.Operation, error) {
@@ -51,6 +57,9 @@ func TestTransferFailure(t *testing.T) {
 		{"above configured maximum", 101, domain.ErrInvalidAmount, false},
 		{"lock", 10, failure, false},
 		{"max balance", 10, domain.ErrBalanceLimit, false},
+		{"spent query", 10, failure, false},
+		{"daily limit", 10, domain.ErrDailyLimit, false},
+		{"lowered limit", 10, domain.ErrDailyLimit, false},
 		{"post", 10, failure, true},
 		{"commit", 100, failure, true},
 	} {
@@ -60,6 +69,12 @@ func TestTransferFailure(t *testing.T) {
 				destination: domain.Account{ID: to, UserID: actor, Type: "user", Currency: domain.RUB},
 			}
 			switch tc.name {
+			case "spent query":
+				f.spentErr = failure
+			case "daily limit":
+				f.spent = 91
+			case "lowered limit":
+				f.spent = 101
 			case "lock":
 				f.lockErr = failure
 			case "max balance":
@@ -69,7 +84,7 @@ func TestTransferFailure(t *testing.T) {
 			case "commit":
 				f.commitErr = failure
 			}
-			op, err := NewTransfers(f, f, 10, 100).Transfer(t.Context(), actor, from, to, tc.amount, "request")
+			op, err := NewTransfers(f, f, domain.TransferLimits{MinAmount: 10, MaxAmount: 100, DailyLimit: 100}).Transfer(t.Context(), actor, from, to, tc.amount, "request")
 			if !errors.Is(err, tc.want) || op != (MovementResult{}) || f.posted != tc.posted {
 				t.Fatalf("error %v, posted %v, result %v", err, f.posted, op)
 			}

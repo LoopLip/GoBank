@@ -45,9 +45,7 @@ type JWT struct {
 }
 
 // Transfer limits are expressed in kopecks.
-type Transfer struct {
-	MinAmount, MaxAmount, DailyLimit int64
-}
+type Transfer = domain.TransferLimits
 
 func Load() (Config, error) {
 	return load(os.LookupEnv)

@@ -31,7 +31,7 @@ func TestAdminMovements(t *testing.T) {
 	runner := database.NewRunner(pool, 5*time.Second, 0)
 	ledger := postgres.Ledger{}
 	admin := service.NewAdminMovements(runner, ledger)
-	transfers := service.NewTransfers(runner, ledger, 1, domain.MaxAmount)
+	transfers := service.NewTransfers(runner, ledger, domain.TransferLimits{MinAmount: 1, MaxAmount: domain.MaxAmount, DailyLimit: 500000000})
 	alice, err := postgres.NewUsers(pool).Insert(ctx, "alice@example.org", "fixture")
 	check(t, err)
 	bob, err := postgres.NewUsers(pool).Insert(ctx, "bob@example.org", "fixture")

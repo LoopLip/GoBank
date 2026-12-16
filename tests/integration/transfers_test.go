@@ -35,7 +35,7 @@ func TestTransfers(t *testing.T) {
 	pool := applicationPool(t, owner)
 	runner := database.NewRunner(pool, 5*time.Second, 0)
 	ledger := postgres.Ledger{}
-	transfers := service.NewTransfers(runner, ledger, 1, domain.MaxAmount)
+	transfers := service.NewTransfers(runner, ledger, domain.TransferLimits{MinAmount: 1, MaxAmount: domain.MaxAmount, DailyLimit: 500000000})
 	users := postgres.NewUsers(pool)
 	alice, err := users.Insert(ctx, "alice@example.org", "fixture")
 	check(t, err)
@@ -214,7 +214,7 @@ func TestTransfers(t *testing.T) {
 	check(t, err)
 	defer otherPool.Close()
 	otherRunner := database.NewRunner(otherPool, 5*time.Second, 0)
-	other := service.NewTransfers(otherRunner, ledger, 1, domain.MaxAmount)
+	other := service.NewTransfers(otherRunner, ledger, domain.TransferLimits{MinAmount: 1, MaxAmount: domain.MaxAmount, DailyLimit: 500000000})
 	const clients = 16
 	type response struct {
 		result service.MovementResult
@@ -253,7 +253,7 @@ func TestTransfers(t *testing.T) {
 		t.Fatalf("created %d transfers", created)
 	}
 	assertState(t, 0, 10000, 0, 8)
-	stricter := service.NewTransfers(otherRunner, ledger, 1, 10)
+	stricter := service.NewTransfers(otherRunner, ledger, domain.TransferLimits{MinAmount: 1, MaxAmount: 10, DailyLimit: 10})
 	replay, err := stricter.Transfer(ctx, alice.ID, a.ID, b.ID, 5999, "last")
 	check(t, err)
 	if !replay.Replayed || replay.Operation != original {
@@ -270,7 +270,7 @@ func TestTransfers(t *testing.T) {
 	}
 	assertState(t, 0, 10000, 0, 8)
 
-	uncertain := service.NewTransfers(lostAcknowledgement{runner}, ledger, 1, domain.MaxAmount)
+	uncertain := service.NewTransfers(lostAcknowledgement{runner}, ledger, domain.TransferLimits{MinAmount: 1, MaxAmount: domain.MaxAmount, DailyLimit: 500000000})
 	unknown, err := uncertain.Transfer(ctx, bob.ID, b.ID, a.ID, 500, "lost-response")
 	if !errors.Is(err, io.ErrUnexpectedEOF) || unknown != (service.MovementResult{}) {
 		t.Fatal("unexpected result on missing commit acknowledgement")

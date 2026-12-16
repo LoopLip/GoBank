@@ -20,7 +20,7 @@ func TestDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.HTTP.Port != 8080 || c.DB.MaxConns != 10 || c.JWT.TTL != 15*time.Minute || c.Transfer != (Transfer{1, 100_000_000, 500_000_000}) || c.TransactionMaxRetries != 2 {
+	if c.HTTP.Port != 8080 || c.DB.MaxConns != 10 || c.JWT.TTL != 15*time.Minute || c.Transfer != (Transfer{MinAmount: 1, MaxAmount: 100_000_000, DailyLimit: 500_000_000}) || c.TransactionMaxRetries != 2 {
 		t.Fatal("unexpected defaults")
 	}
 }
@@ -34,7 +34,7 @@ func TestOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Environment != "test" || c.LogLevel != slog.LevelDebug || c.HTTP.Port != 65535 || c.DB.MinConns != 0 || c.TransactionMaxRetries != 0 || c.TransactionTimeout != 250*time.Millisecond || c.Transfer != (Transfer{5, 5, 5}) {
+	if c.Environment != "test" || c.LogLevel != slog.LevelDebug || c.HTTP.Port != 65535 || c.DB.MinConns != 0 || c.TransactionMaxRetries != 0 || c.TransactionTimeout != 250*time.Millisecond || c.Transfer != (Transfer{MinAmount: 5, MaxAmount: 5, DailyLimit: 5}) {
 		t.Fatal("overrides ignored")
 	}
 }

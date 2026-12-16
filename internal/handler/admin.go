@@ -73,6 +73,12 @@ func writeMovement(w http.ResponseWriter, result service.MovementResult, err err
 			return
 		}
 		switch {
+		case errors.Is(err, domain.ErrDailyLimit):
+			fail(w, 409, "TRANSFER_LIMIT_EXCEEDED", "Daily transfer limit exceeded")
+		case errors.Is(err, domain.ErrSameAccount):
+			fail(w, 400, "SAME_ACCOUNT_TRANSFER", "Accounts must differ")
+		case errors.Is(err, domain.ErrInvalidOperation):
+			fail(w, 400, "VALIDATION_ERROR", "Invalid operation")
 		case errors.Is(err, domain.ErrForbidden):
 			fail(w, 403, "FORBIDDEN", "Administrator role required")
 		case errors.Is(err, domain.ErrInvalidAmount):
@@ -98,13 +104,23 @@ func writeMovement(w http.ResponseWriter, result service.MovementResult, err err
 	if result.Replayed {
 		status = http.StatusOK
 	}
+	respond(w, status, operationBody(result.Operation))
+}
+
+func operationBody(result domain.Operation) map[string]any {
 	body := map[string]any{
 		"id": result.ID, "operation_type": result.Type, "source_account_id": result.SourceAccountID,
 		"destination_account_id": result.DestinationAccountID, "amount_kopecks": result.Amount,
-		"currency": result.Currency, "created_at": result.CreatedAt,
+		"currency": result.Currency, "created_at": result.CreatedAt.UTC(),
 	}
 	if result.OriginalOperationID != "" {
 		body["original_operation_id"] = result.OriginalOperationID
 	}
-	respond(w, status, body)
+	if result.SourceAccountID == "" {
+		delete(body, "source_account_id")
+	}
+	if result.InitiatedBy != "" {
+		body["initiated_by"] = result.InitiatedBy
+	}
+	return body
 }

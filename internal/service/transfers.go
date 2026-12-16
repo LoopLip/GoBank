@@ -21,14 +21,19 @@ type MovementStore interface {
 	Post(context.Context, pgx.Tx, domain.Operation, int64, int64) error
 }
 
-type Transfers struct {
-	runner               TransactionRunner
-	ledger               MovementStore
-	minAmount, maxAmount int64
+type TransferStore interface {
+	MovementStore
+	Spent(context.Context, pgx.Tx, string, time.Time) (int64, error)
 }
 
-func NewTransfers(runner TransactionRunner, ledger MovementStore, minAmount, maxAmount int64) *Transfers {
-	return &Transfers{runner, ledger, minAmount, maxAmount}
+type Transfers struct {
+	runner TransactionRunner
+	ledger TransferStore
+	limits domain.TransferLimits
+}
+
+func NewTransfers(runner TransactionRunner, ledger TransferStore, limits domain.TransferLimits) *Transfers {
+	return &Transfers{runner, ledger, limits}
 }
 
 type MovementResult struct {
@@ -59,7 +64,7 @@ func (s *Transfers) Transfer(ctx context.Context, actor, source, destination str
 			result = MovementResult{Operation: *prior, Replayed: true}
 			return nil
 		}
-		if amount < s.minAmount || amount > s.maxAmount {
+		if amount < s.limits.MinAmount || amount > s.limits.MaxAmount {
 			return domain.ErrInvalidAmount
 		}
 		from, to, at, err := s.ledger.LockPair(ctx, tx, source, destination)
@@ -73,6 +78,15 @@ func (s *Transfers) Transfer(ctx context.Context, actor, source, destination str
 		debit, credit, err := op.Balances(from, to)
 		if err != nil {
 			return err
+		}
+		// The source lock serializes writers. This separate statement sees
+		// commits made by a previous holder while LockPair was waiting.
+		spent, err := s.ledger.Spent(ctx, tx, source, at)
+		if err != nil {
+			return err
+		}
+		if spent < 0 || spent > s.limits.DailyLimit || amount > s.limits.DailyLimit-spent {
+			return domain.ErrDailyLimit
 		}
 		if err := s.ledger.Post(ctx, tx, op, debit, credit); err != nil {
 			return err
