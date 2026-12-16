@@ -26,9 +26,9 @@ import (
 	"github.com/LoopLip/GoBank/internal/service"
 )
 
-func TestAuthentication(t *testing.T) {
+func applicationPool(t *testing.T, owner *pgxpool.Pool) *pgxpool.Pool {
+	t.Helper()
 	ctx := t.Context()
-	owner := testPool(t)
 	_, err := owner.Exec(ctx, "CREATE ROLE gobank_app")
 	check(t, err)
 	grants, err := os.ReadFile("../../scripts/grants.sql")
@@ -39,9 +39,16 @@ func TestAuthentication(t *testing.T) {
 	cfg.ConnConfig.RuntimeParams["role"] = "gobank_app"
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	check(t, err)
-	defer pool.Close()
+	t.Cleanup(pool.Close)
+	return pool
+}
+
+func TestAuthentication(t *testing.T) {
+	ctx := t.Context()
+	owner := testPool(t)
+	pool := applicationPool(t, owner)
 	store := postgres.NewUsers(pool)
-	_, err = store.InsertAdmin(ctx, "blocked@example.org", "test")
+	_, err := store.InsertAdmin(ctx, "blocked@example.org", "test")
 	state(t, err, "42501")
 	tokens := auth.NewTokens(config.JWT{Secret: rand.Text() + rand.Text(), Issuer: "test", TTL: time.Minute})
 	users, err := service.NewUsers(store, tokens)
