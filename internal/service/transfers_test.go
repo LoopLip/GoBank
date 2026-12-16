@@ -18,6 +18,10 @@ type transferFixture struct {
 	posted                      bool
 }
 
+func (f *transferFixture) Reserve(context.Context, pgx.Tx, domain.Reservation) (*domain.Operation, error) {
+	return nil, nil
+}
+
 func (f *transferFixture) Write(ctx context.Context, fn func(context.Context, pgx.Tx) error) error {
 	if err := fn(ctx, nil); err != nil {
 		return err
@@ -65,8 +69,8 @@ func TestTransferFailure(t *testing.T) {
 			case "commit":
 				f.commitErr = failure
 			}
-			op, err := NewTransfers(f, f, 10, 100).Transfer(t.Context(), actor, from, to, tc.amount)
-			if !errors.Is(err, tc.want) || op != (domain.Operation{}) || f.posted != tc.posted {
+			op, err := NewTransfers(f, f, 10, 100).Transfer(t.Context(), actor, from, to, tc.amount, "request")
+			if !errors.Is(err, tc.want) || op != (MovementResult{}) || f.posted != tc.posted {
 				t.Fatalf("error %v, posted %v, result %v", err, f.posted, op)
 			}
 		})

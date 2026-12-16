@@ -5,17 +5,29 @@ package integration
 import (
 	"context"
 	"errors"
+	"io"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/LoopLip/GoBank/internal/database"
 	"github.com/LoopLip/GoBank/internal/domain"
 	"github.com/LoopLip/GoBank/internal/repository/postgres"
 	"github.com/LoopLip/GoBank/internal/service"
 )
+
+// lostAcknowledgement simulates a caller that cannot observe a successful commit.
+type lostAcknowledgement struct{ service.TransactionRunner }
+
+func (r lostAcknowledgement) Write(ctx context.Context, fn func(context.Context, pgx.Tx) error) error {
+	if err := r.TransactionRunner.Write(ctx, fn); err != nil {
+		return err
+	}
+	return io.ErrUnexpectedEOF
+}
 
 func TestTransfers(t *testing.T) {
 	ctx := t.Context()
@@ -61,6 +73,12 @@ func TestTransfers(t *testing.T) {
 		const query = `
  SELECT
    (SELECT count(*) FROM operations)=$1::bigint
+   AND (SELECT count(*) FROM idempotency_keys)=$1::bigint-1
+   AND NOT EXISTS (
+     SELECT 1 FROM operations o LEFT JOIN idempotency_keys k
+       ON k.operation_id=o.id AND k.actor_id=o.initiated_by AND k.operation_type=o.operation_type
+     WHERE o.operation_type='transfer' AND k.id IS NULL
+   )
    AND (SELECT count(*) FROM ledger_entries)=2*$1::bigint
    AND (SELECT sum(balance) FROM accounts)=0
    AND NOT EXISTS (
@@ -101,7 +119,7 @@ func TestTransfers(t *testing.T) {
 			return nil
 		}))
 	})
-	op, err := transfers.Transfer(ctx, alice.ID, a.ID, b.ID, 3000)
+	op, err := transfers.Transfer(ctx, alice.ID, a.ID, b.ID, 3000, "first")
 	check(t, err)
 	if op.Type != domain.Transfer || op.InitiatedBy != alice.ID || op.Amount != 3000 || op.SourceAccountID != a.ID || op.DestinationAccountID != b.ID {
 		t.Fatal("incorrect transfer result")
@@ -113,7 +131,7 @@ func TestTransfers(t *testing.T) {
 		t.Fatal("operation and balances have different timestamps")
 	}
 	assertState(t, 7000, 3000, 0, 2)
-	_, err = transfers.Transfer(ctx, alice.ID, a.ID, c.ID, 1000)
+	_, err = transfers.Transfer(ctx, alice.ID, a.ID, c.ID, 1000, "second")
 	check(t, err)
 	assertState(t, 6000, 3000, 1000, 3)
 
@@ -134,8 +152,8 @@ func TestTransfers(t *testing.T) {
 		{"insufficient", alice.ID, a.ID, b.ID, 6001, domain.ErrInsufficientFunds},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := transfers.Transfer(ctx, tc.actor, tc.from, tc.to, tc.amount)
-			if !errors.Is(err, tc.want) || got != (domain.Operation{}) {
+			got, err := transfers.Transfer(ctx, tc.actor, tc.from, tc.to, tc.amount, "rejected")
+			if !errors.Is(err, tc.want) || got != (service.MovementResult{}) {
 				t.Fatalf("expected %v, got %v", tc.want, err)
 			}
 			assertState(t, 6000, 3000, 1000, 3)
@@ -145,9 +163,9 @@ func TestTransfers(t *testing.T) {
 	// The journal INSERT succeeds before this constraint rejects the UPDATE.
 	_, err = owner.Exec(ctx, "ALTER TABLE accounts ADD CONSTRAINT test_reject_balance CHECK (balance<>3001)")
 	check(t, err)
-	failed, err := transfers.Transfer(ctx, alice.ID, a.ID, b.ID, 1)
+	failed, err := transfers.Transfer(ctx, alice.ID, a.ID, b.ID, 1, "retry")
 	state(t, err, "23514")
-	if failed != (domain.Operation{}) {
+	if failed != (service.MovementResult{}) {
 		t.Fatal("returned rolled-back operation")
 	}
 	assertState(t, 6000, 3000, 1000, 3)
@@ -159,7 +177,7 @@ func TestTransfers(t *testing.T) {
 	results := make(chan error, 2)
 	send := func(from, to domain.Account) {
 		<-start
-		_, err := transfers.Transfer(ctx, from.UserID, from.ID, to.ID, 50)
+		_, err := transfers.Transfer(ctx, from.UserID, from.ID, to.ID, 50, "shared-by-two-actors")
 		results <- err
 	}
 	go send(a, b)
@@ -175,7 +193,7 @@ func TestTransfers(t *testing.T) {
 	for range 2 {
 		go func() {
 			<-start
-			_, err := transfers.Transfer(ctx, alice.ID, c.ID, b.ID, 1000)
+			_, err := transfers.Transfer(ctx, alice.ID, c.ID, b.ID, 1000, uuid.NewString())
 			results <- err
 		}()
 	}
@@ -196,4 +214,84 @@ func TestTransfers(t *testing.T) {
 		t.Fatalf("successes %d declines %d", successes, declines)
 	}
 	assertState(t, 6000, 4000, 0, 6)
+
+	retry, err := transfers.Transfer(ctx, alice.ID, a.ID, b.ID, 1, "retry")
+	check(t, err)
+	if retry.Replayed {
+		t.Fatal("failed attempt retained its key")
+	}
+	assertState(t, 5999, 4001, 0, 7)
+
+	otherPool, err := pgxpool.NewWithConfig(ctx, pool.Config())
+	check(t, err)
+	defer otherPool.Close()
+	otherRunner := database.NewRunner(otherPool, 5*time.Second, 0)
+	other := service.NewTransfers(otherRunner, ledger, 1, domain.MaxAmount)
+	const clients = 16
+	type response struct {
+		result service.MovementResult
+		err    error
+	}
+	replies := make(chan response, clients)
+	gate := make(chan struct{})
+	for i := range clients {
+		svc := transfers
+		if i%2 == 1 {
+			svc = other
+		}
+		go func() {
+			<-gate
+			result, err := svc.Transfer(ctx, alice.ID, a.ID, b.ID, 5999, "last")
+			replies <- response{result, err}
+		}()
+	}
+	close(gate)
+	var original domain.Operation
+	created := 0
+	for range clients {
+		reply := <-replies
+		check(t, reply.err)
+		if !reply.result.Replayed {
+			created++
+		}
+		if original.ID == "" {
+			original = reply.result.Operation
+		}
+		if original != reply.result.Operation {
+			t.Fatal("different operations for one key")
+		}
+	}
+	if created != 1 {
+		t.Fatalf("created %d transfers", created)
+	}
+	assertState(t, 0, 10000, 0, 8)
+	stricter := service.NewTransfers(otherRunner, ledger, 1, 10)
+	replay, err := stricter.Transfer(ctx, alice.ID, a.ID, b.ID, 5999, "last")
+	check(t, err)
+	if !replay.Replayed || replay.Operation != original {
+		t.Fatal("replay changed after limit change")
+	}
+	for _, input := range []struct {
+		to     string
+		amount int64
+	}{{b.ID, 5998}, {c.ID, 5999}} {
+		_, err := other.Transfer(ctx, alice.ID, a.ID, input.to, input.amount, "last")
+		if !errors.Is(err, domain.ErrIdempotencyConflict) {
+			t.Fatalf("expected conflict, got %v", err)
+		}
+	}
+	assertState(t, 0, 10000, 0, 8)
+
+	uncertain := service.NewTransfers(lostAcknowledgement{runner}, ledger, 1, domain.MaxAmount)
+	unknown, err := uncertain.Transfer(ctx, bob.ID, b.ID, a.ID, 500, "lost-response")
+	if !errors.Is(err, io.ErrUnexpectedEOF) || unknown != (service.MovementResult{}) {
+		t.Fatal("unexpected result on missing commit acknowledgement")
+	}
+	assertState(t, 500, 9500, 0, 9)
+	recovered, err := other.Transfer(ctx, bob.ID, b.ID, a.ID, 500, "lost-response")
+	check(t, err)
+	if !recovered.Replayed || recovered.Amount != 500 || recovered.ID == "" {
+		t.Fatal("missing original operation after lost response")
+	}
+	assertState(t, 500, 9500, 0, 9)
 }
