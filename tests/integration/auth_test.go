@@ -90,6 +90,7 @@ func TestAuthentication(t *testing.T) {
 	const me = "/api/v1/users/me"
 	body := fmt.Sprintf(`{"email":"Test@example.org","password":%q}`, password)
 	call(register, "plain", "", 415)
+	call(register+"?role=admin", body, "", 400)
 	call(register, body+" {}", "", 400)
 	call(register, strings.TrimSuffix(body, "}")+`,"role":"admin"}`, "", 400)
 	user := call(register, body, "", 201)
@@ -105,7 +106,9 @@ func TestAuthentication(t *testing.T) {
 	if wrong["code"] != "INVALID_CREDENTIALS" || wrong["code"] != missing["code"] || wrong["message"] != missing["message"] {
 		t.Fatal("inconsistent errors")
 	}
+	call(login+"?email=other", body, "", 400)
 	token := call(login, body, "", 200)["access_token"]
+	call(me+"?user_id=other", "", token, 400)
 	call(me, "", "", 401)
 	call(me, "", "invalid", 401)
 	if call(me, "", token, 200)["id"] != user["id"] {

@@ -1,5 +1,7 @@
 # Authentication
 
+Registration, login and profile endpoints reject query parameters with HTTP 400. Send credentials only in the JSON body.
+
 POST /api/v1/auth/register accepts JSON email and password. Email is trimmed and lowercased. Use at least eight characters and at most 72 UTF-8 bytes for the password. Whitespace alone is invalid. The API stores a bcrypt hash and returns id, email and role user (201). Duplicate email returns 409.
 
 POST /api/v1/auth/login takes the same fields and returns access_token and token_type (200). Invalid credentials return 401 INVALID_CREDENTIALS. Send `Authorization: Bearer <access_token>` to GET /api/v1/users/me. Use HTTPS outside local development.

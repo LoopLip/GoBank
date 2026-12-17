@@ -110,9 +110,19 @@ type credentials struct {
 	Password string `json:"password"`
 }
 
+func rejectQuery(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RawQuery != "" {
+			fail(w, 400, "VALIDATION_ERROR", "No query parameters supported")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func UserRoutes(r chi.Router, users *service.Users, tokens auth.Tokens) {
 	r.Route("/api/v1/auth", func(r chi.Router) {
-		r.Use(limitAuth())
+		r.Use(limitAuth(), rejectQuery)
 		r.Post("/register", func(w http.ResponseWriter, r *http.Request) {
 			var input credentials
 			if !decode(w, r, &input) {
@@ -139,7 +149,7 @@ func UserRoutes(r chi.Router, users *service.Users, tokens auth.Tokens) {
 			respond(w, 200, map[string]string{"access_token": token, "token_type": "Bearer"})
 		})
 	})
-	r.With(Authenticate(tokens)).Get("/api/v1/users/me", func(w http.ResponseWriter, r *http.Request) {
+	r.With(Authenticate(tokens), rejectQuery).Get("/api/v1/users/me", func(w http.ResponseWriter, r *http.Request) {
 		claims, _ := Identity(r.Context())
 		user, err := users.Current(r.Context(), claims.Subject)
 		if err != nil {
