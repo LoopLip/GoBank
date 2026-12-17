@@ -1,50 +1,49 @@
-# Транзакции и финансовая сверка
+# Transaction boundaries
 
-## Запись и ACID
+Transfers.Transfer calls Runner.Write with a single pgx.Tx per attempt. The service returns a new posting only after successful commit.
 
-**Атомарность.** Runner.Write передаёт один pgx.Tx для ключа, журнала и остатков. Если UPDATE отклонён после вставки проводок, откат отменяет также вставку операции и резервирование ключа. В TestTransfers временное ограничение в изолированной базе воспроизводит эту ошибку.
-
-**Согласованность.** [Правила журнала](ledger.md) связывают сумму и стороны операции с двумя проводками и изменениями остатков. Ограничения PostgreSQL защищают отдельные строки и ссылки. Бизнес-правила проверяет сервис внутри транзакции. Независимая сверка выявляет расхождения в сохранённых данных.
-
-**Изоляция.** При READ COMMITTED каждый SQL-запрос получает свежий снимок. PostgreSQL хранит версии строк (MVCC), поэтому читатель видит только доступные ему версии. Обычное чтение само по себе не защищает последующую запись. Если два писателя прочитают одинаковый остаток и независимо запишут рассчитанные значения, второй может затереть изменение первого (lost update).
-
-В GoBank сначала резервируется ключ идемпотентности. При компенсации затем берётся транзакционная advisory-блокировка исходного перевода. SELECT FOR UPDATE захватывает блокировки строк обоих счетов по возрастанию UUID. Встречные переводы соблюдают тот же порядок. После ожидания сервис рассчитывает остатки по заблокированным данным. Расход за день читается отдельным запросом до освобождения блокировок.
-
-**Долговечность.** После подтверждения COMMIT восстановление зафиксированных изменений при сбое опирается на журнал WAL и настройки надёжности PostgreSQL. Потеря ответа при COMMIT оставляет клиенту неопределённый результат. Для проверки результата следует повторить тот же запрос с [прежним ключом](transfers.md).
-
-## Снимки и повтор транзакции
-
-В REPEATABLE READ последовательные чтения используют снимок первого запроса транзакции. Сверка запускается в REPEATABLE READ READ ONLY. Операции, завершившиеся после создания снимка, попадут в следующую проверку. В TestSnapshotIsolation второе соединение фиксирует вставку между двумя чтениями. READ COMMITTED видит новую строку при втором чтении, REPEATABLE READ сохраняет прежний результат.
-
-SERIALIZABLE дополнительно отслеживает зависимости между конкурентными транзакциями и может отменить одну из них, если результат нельзя объяснить последовательным выполнением. Для переводов используются явные блокировки счетов и READ COMMITTED. Согласованный порядок уменьшает риск взаимной блокировки (deadlock), когда транзакции циклически ждут друг друга. При SQLSTATE 40P01 или ошибке сериализации 40001 Runner.Write повторяет транзакцию целиком в пределах общего таймаута и TRANSACTION_MAX_RETRIES.
-
-## Запуск сверки
-
-Укажите DATABASE_URL для подключения к базе с применёнными миграциями. Достаточно прав чтения таблиц. Для получения точного кода завершения используйте собранный бинарный файл.
-
-```sh
-go build -o bin/reconcile ./cmd/reconcile
-./bin/reconcile
+```mermaid
+sequenceDiagram
+  participant C as Client
+  participant H as HTTP handler
+  participant S as Transfer service
+  participant P as PostgreSQL
+  C->>H: POST transfer with Bearer token and key
+  H->>S: Actor, accounts, amount and key
+  S->>P: BEGIN READ COMMITTED and reserve key
+  alt New valid request
+    S->>P: SELECT accounts ORDER BY id FOR UPDATE
+    P-->>S: Locked accounts and database time
+    S->>S: Check owner and account rules
+    S->>P: Read outgoing spend for UTC day
+    S->>S: Validate limits and balances
+    S->>P: Insert operation and entries, update balances
+  else Matching replay
+    S->>P: Read existing operation
+  end
+  S->>P: COMMIT
+  P-->>S: Success
+  S-->>H: Operation and replay flag
+  H-->>C: 201 or 200
 ```
 
-В Windows можно выполнить `go build -o bin/reconcile.exe ./cmd/reconcile` и `.\bin\reconcile.exe`. Код 0 означает отсутствие выявленных нарушений, 1 — обнаруженные расхождения, 2 — ошибку запуска или выполнения. Таймаут CLI составляет две минуты.
+## Visibility and lock order
 
-GET /api/v1/admin/reconciliation принимает Bearer JWT администратора. Успешная проверка возвращает 200, включая случай обнаружения расхождений. При невозможности завершить проверку возвращается 503. Проверяйте поле consistent.
+MVCC gives each READ COMMITTED statement a snapshot. A plain read can observe a previous committed balance while a writer holds a row lock. FOR UPDATE waits for a conflicting writer and can return its updated row. Locks last through transaction end.
 
-```json
-{"consistent":true,"total_violations":0,"violations":[]}
+```mermaid
+flowchart LR
+  AB[Transfer A to B] --> First[Lock lower UUID]
+  BA[Transfer B to A] --> First
+  First --> Second[Lock higher UUID]
+  Second --> Check[Check and post in requested direction]
+  Check --> End[Commit or rollback releases both]
 ```
 
-Оба интерфейса возвращают общее число нарушений и первые 100 пар invariant и object_id в стабильном порядке. Идентификатор относится к счёту, операции, проводке или записи ключа. Для общих проверок используются all_accounts и system. Один объект может нарушать несколько правил.
+Ledger.LockPair orders UUIDs regardless of direction. After waiting, the service uses database clock_timestamp and a separate statement for daily spend. A sum computed on the snapshot from before the wait could miss a committed debit. All writers must follow this protocol. The same timestamp determines the UTC interval and posting time.
 
-Сверка сопоставляет остатки с проводками, проверяет их общий итог, типы счетов, владельцев, валюты, инициаторов, суммы, направления, компенсации и связи ключей. Отпечатки v1 вычисляются повторно средствами PostgreSQL. Денежные агрегаты сравниваются как numeric внутри БД. Сверка не изменяет данные. Полностью согласованную подмену истории привилегированным владельцем базы по одному текущему снимку обнаружить нельзя.
+## ACID and failures
 
-## Воспроизведение
+Atomicity covers reservation, operation, entries and balances. Consistency relies on domain checks, constraints and the shared locking protocol. Isolation combines statement snapshots with row locks. Durability relies on PostgreSQL WAL and storage settings. Reconciliation uses a stable read-only REPEATABLE READ snapshot. SERIALIZABLE can reject conflicting schedules and would also require retry handling.
 
-При доступном Docker из корня проекта выполните
-
-```sh
-go test -race -tags integration -count=1 -v ./tests/integration -run 'Test(Transfers|ConcurrentDebits|AdminMovements|SnapshotIsolation|Reconciliation)$'
-```
-
-Тесты запускают временные контейнеры PostgreSQL. TestConcurrentDebits проверяет 100 одновременных запросов через два пула и встречные переводы. TestReconciliation проверяет CLI и HTTP на корректном журнале и после внесения ошибок только в одноразовую базу.
+Common ordering reduces deadlock risk. Runner retries the entire transaction only for PostgreSQL deadlock (40P01) or serialization failure (40001), by default up to two retries within five seconds. Business failures roll back without automatic retry. A lost connection during COMMIT can leave the outcome unknown. Resubmit the same payload and key. A fresh key could debit the source twice.

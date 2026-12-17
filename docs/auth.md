@@ -1,19 +1,13 @@
-# Авторизация
+# Authentication
 
-Для регистрации отправьте POST /api/v1/auth/register с Content-Type application/json и полями email и password. Сервер удаляет внешние пробелы в email и приводит его к нижнему регистру. Пароль должен содержать минимум 8 символов, занимать максимум 72 байта UTF-8 и не состоять из одних пробелов. Сервер сохраняет хеш bcrypt. Новая учётная запись получает роль user. Успешная регистрация возвращает 201 и поля id, email, role. Повторный email возвращает 409.
+POST /api/v1/auth/register accepts JSON email and password. Email is trimmed and lowercased. Use at least eight characters and at most 72 UTF-8 bytes for the password. Whitespace alone is invalid. The API stores a bcrypt hash and returns id, email and role user (201). Duplicate email returns 409.
 
-POST /api/v1/auth/login принимает те же поля. Ответ 200 содержит access_token и token_type. При неверных учётных данных сервер возвращает 401 с кодом INVALID_CREDENTIALS. Передавайте токен в заголовке `Authorization: Bearer <access_token>` по HTTPS. GET /api/v1/users/me возвращает данные текущего пользователя.
+POST /api/v1/auth/login takes the same fields and returns access_token and token_type (200). Invalid credentials return 401 INVALID_CREDENTIALS. Send `Authorization: Bearer <access_token>` to GET /api/v1/users/me. Use HTTPS outside local development.
 
-JWT подписывается HS256. Задайте одинаковые JWT_ISSUER и JWT_SECRET для всех экземпляров API. Используйте случайный секрет с энтропией не менее 256 бит. Срок действия ACCESS_TOKEN_TTL по умолчанию равен 15 минутам. После истечения срока требуется повторный вход. Роль хранится в токене до его истечения. Механизма индивидуального отзыва нет.
+Use the same JWT_ISSUER and random JWT_SECRET with at least 256 bits of entropy across replicas. HS256 tokens carry the role until expiry. ACCESS_TOKEN_TTL defaults to 15 minutes. Log in again after expiry. Individual revocation is unavailable.
 
-Регистрация и вход используют общий лимит на IP прямого подключения. Доступно до 20 запросов подряд, затем восстанавливается один запрос каждые три секунды. При превышении лимита сервер возвращает 429. Счётчики хранятся в памяти каждого процесса и сбрасываются при перезапуске. За прокси клиенты могут разделять один лимит. X-Forwarded-For игнорируется.
+Login and registration share a per-process bucket per direct peer IP. It permits a burst of 20 and replenishes one request every three seconds. Exhaustion returns 429. Restarting resets buckets. Clients behind a proxy may share a bucket because X-Forwarded-For is ignored.
 
-## Создание администратора
+## Administrator
 
-После применения миграций выполните из корня проекта
-
-```sh
-go run ./cmd/admin admin@example.org
-```
-
-Команда читает пароль без эха в терминале или из первой строки стандартного ввода. При успехе она выводит UUID. Укажите в DATABASE_URL для этой команды отдельную роль PostgreSQL с правами INSERT на email, password_hash и role таблицы users и SELECT на id, email и role. Роли API достаточно прав из scripts/grants.sql. Команда создаёт новую запись и не меняет роль существующего пользователя.
+After migration use the [Compose command](../README.md) or run `go run ./cmd/admin admin@example.org` with DATABASE_URL set. The command reads a hidden terminal password or the first line of stdin and prints the new UUID. It cannot promote an existing user. A dedicated database role needs INSERT on users(email, password_hash, role) and SELECT on users(id, email, role). See scripts/grants.sql for API privileges.

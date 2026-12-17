@@ -2,10 +2,11 @@ GO := go
 COMPOSE := docker compose
 .PHONY: help run build fmt lint test test-race test-integration coverage migrate-up migrate-down migrate-status docker-up docker-down monitoring-up reconcile smoke vulncheck admin demo load plans
 
+.PHONY: docs-up
 help:
 	@echo "run build fmt lint test test-race test-integration coverage vulncheck"
 	@echo "migrate-up migrate-down migrate-status docker-up docker-down monitoring-up"
-	@echo "admin EMAIL=... reconcile demo smoke load plans"
+	@echo "admin EMAIL=... reconcile demo smoke load plans docs-up"
 run:
 	$(GO) run ./cmd/api
 build:
@@ -29,7 +30,9 @@ migrate-up migrate-down migrate-status:
 docker-up:
 	$(COMPOSE) up --build -d --wait
 docker-down:
-	$(COMPOSE) --profile monitoring down
+	$(COMPOSE) --profile monitoring --profile docs down
+docs-up:
+	$(COMPOSE) --profile docs up --build -d --wait
 monitoring-up:
 	$(COMPOSE) --profile monitoring up --build -d --wait
 reconcile:

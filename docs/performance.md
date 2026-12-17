@@ -1,77 +1,62 @@
-# Производительность GoBank
+# Performance
 
-## Воспроизведение
+Run `make plans` and `make load` separately with Go and Docker Linux containers. Testcontainers starts PostgreSQL, applies migrations and loads [synthetic data](../tests/integration/testdata/performance.sql) independently of DATABASE_URL. Read PROFILE lines. Go ns/op describes a whole profile. Setup, warm-up and reconciliation are excluded from request timing.
 
-Требуются Go и работающий Docker с Linux-контейнерами. Из корня репозитория запустите команды по очереди.
+## Environment and workload
 
-```sh
-go test -tags integration ./tests/integration -run '^TestQueryPlans$' -v -count=1
-go test -tags integration ./tests/integration -run '^$' -bench '^BenchmarkHTTP$' -benchtime=1x -count=1 -timeout 10m -v
-```
+Local run on 16 December 2026, Windows amd64, Intel Core i5-12400F, 12 logical CPUs, Go 1.26.12, Docker Desktop Engine 29.5.3 with 12 CPUs and 15.5 GiB, PostgreSQL 17.11 Alpine pinned in [database_test.go](../tests/integration/database_test.go). Client and server share a Go process. Loopback HTTP includes routing and JWT verification. Logging, password login, TLS and external proxies are excluded.
 
-Команды запускают PostgreSQL через Testcontainers, применяют миграции и загружают синтетические данные из [performance.sql](../tests/integration/testdata/performance.sql). Тесты не используют DATABASE_URL. Для сравнения смотрите строки PROFILE. Значение ns/op у Go относится к целому профилю. Подготовка данных, прогрев и сверки исключены из времени запросов.
+Each pool starts with a separate database of 1,001 users, 2,001 accounts including system, 2,000 top-ups of 10,000,000 kopecks, 50,000 transfers, 104,000 entries and 52,000 keys. VACUUM ANALYZE and reconciliation follow seeding.
 
-## Условия измерения
+Eight clients start together and each issue 100 sequential requests without pauses. Latency spans request creation through response decoding and validation. Percentiles use nearest rank. RPS divides successes by elapsed seconds. Reads require 200 and new transfers require 201. Each transfer uses 100 kopecks and a unique key. The test checks operation growth. Default per-transfer and daily caps are 100,000,000 and 500,000,000. The transaction budget is five seconds with up to two retries.
 
-Локальный прогон 16 декабря 2026 года. Windows amd64, Intel Core i5-12400F, 12 логических процессоров, Go 1.26.12. Docker Desktop с Engine 29.5.3, 12 CPU и 15,5 ГиБ доступной памяти. PostgreSQL 17.11 Alpine, образ закреплён по SHA-256 в [database_test.go](../tests/integration/database_test.go). Клиент и сервер работают в одном процессе Go, HTTP по loopback без TLS, стандартный роутер приложения с JWT и отключённой записью логов. Нагрузка не включает вход по паролю, внешнюю сеть или reverse proxy.
+- A reads eight account balances.
+- B transfers across eight independent pairs.
+- C uses one source and eight recipients.
+- D uses one pair with four clients per direction.
+- E-statement reads 20 entries for an account with a top-up and 5,000 outgoing transfers. E-limits reads usage for the same account with all 5,000 transfers in the UTC day.
 
-Для каждого размера пула создаётся отдельная БД. Исходно 1 001 пользователь, 2 001 счёт с системным, 2 000 пополнений, 50 000 переводов, 104 000 проводок и 52 000 ключей. Все пользовательские счета получают по 10 000 000 копеек. После загрузки выполняются VACUUM ANALYZE и сверка.
+## HTTP measurements
 
-В каждом сценарии 8 клиентов стартуют через общий барьер и отправляют по 100 последовательных запросов без пауз. Всего 800 запросов на строку. Измеряется время клиента от создания HTTP-запроса до чтения ответа и проверки JSON. Процентили рассчитаны по ближайшему верхнему рангу. RPS равен числу успешных запросов, делённому на длительность сценария. Один прогон на конфигурацию даёт локальное наблюдение. Для планирования мощности нужны повторные длительные измерения.
+Latency columns are in milliseconds.
 
-| Сценарий | Нагрузка |
-|---|---|
-| A | GET balance по восьми счетам |
-| B | POST transfers по восьми независимым парам, одна пара на клиента |
-| C | POST transfers с одного общего источника на восемь разных счетов |
-| D | POST transfers между двумя счетами, четыре клиента в каждом направлении |
-| E-statement | GET statement с limit=20 для счёта с 5 000 исходящих переводов и пополнением |
-| E-limits | GET limits для того же счёта с 5 000 исходящих переводов за день UTC |
-
-Все измеряемые переводы по 100 копеек, с уникальными ключами. Лимит на перевод 100 000 000 копеек, дневной лимит 500 000 000. Таймаут транзакции 5 секунд, максимум два повтора при подтверждённом откате PostgreSQL. Успех чтения требует HTTP 200, нового перевода — HTTP 201. Ответ 200 на POST засчитывается как ошибка. Дополнительно проверяется прирост числа операций в БД.
-
-## HTTP-результаты
-
-| Пул | Сценарий | Успех | Отказы | Ошибки | Время, с | RPS | Средняя, мс | p50, мс | p95, мс | p99, мс |
+| Pool | Scenario | OK | Rejected | Errors | Seconds | RPS | Mean | p50 | p95 | p99 |
 |---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 4 | A | 800 | 0 | 0 | 0,1272 | 6290,77 | 1,250 | 1,274 | 1,961 | 2,357 |
-| 4 | B | 800 | 0 | 0 | 0,9626 | 831,10 | 9,567 | 9,382 | 11,434 | 12,833 |
-| 4 | C | 800 | 0 | 0 | 2,1933 | 364,75 | 21,829 | 21,847 | 25,012 | 28,239 |
-| 4 | D | 800 | 0 | 0 | 2,4336 | 328,73 | 24,246 | 22,081 | 41,482 | 47,489 |
-| 4 | E-statement | 800 | 0 | 0 | 0,3652 | 2190,60 | 3,603 | 3,444 | 5,253 | 8,190 |
-| 4 | E-limits | 800 | 0 | 0 | 0,2847 | 2810,36 | 2,821 | 2,791 | 3,728 | 4,925 |
-| 12 | A | 800 | 0 | 0 | 0,0908 | 8806,77 | 0,892 | 0,794 | 1,539 | 2,149 |
-| 12 | B | 800 | 0 | 0 | 0,7040 | 1136,30 | 6,984 | 6,295 | 12,259 | 18,236 |
-| 12 | C | 800 | 0 | 0 | 2,1745 | 367,90 | 21,652 | 21,453 | 25,661 | 31,768 |
-| 12 | D | 800 | 0 | 0 | 2,1616 | 370,10 | 21,497 | 21,357 | 25,246 | 27,416 |
-| 12 | E-statement | 800 | 0 | 0 | 0,2648 | 3020,79 | 2,601 | 2,436 | 3,952 | 5,968 |
-| 12 | E-limits | 800 | 0 | 0 | 0,2226 | 3593,14 | 2,163 | 2,030 | 3,642 | 5,765 |
+| 4 | A | 800 | 0 | 0 | 0.1272 | 6290.77 | 1.250 | 1.274 | 1.961 | 2.357 |
+| 4 | B | 800 | 0 | 0 | 0.9626 | 831.10 | 9.567 | 9.382 | 11.434 | 12.833 |
+| 4 | C | 800 | 0 | 0 | 2.1933 | 364.75 | 21.829 | 21.847 | 25.012 | 28.239 |
+| 4 | D | 800 | 0 | 0 | 2.4336 | 328.73 | 24.246 | 22.081 | 41.482 | 47.489 |
+| 4 | E-statement | 800 | 0 | 0 | 0.3652 | 2190.60 | 3.603 | 3.444 | 5.253 | 8.190 |
+| 4 | E-limits | 800 | 0 | 0 | 0.2847 | 2810.36 | 2.821 | 2.791 | 3.728 | 4.925 |
+| 12 | A | 800 | 0 | 0 | 0.0908 | 8806.77 | 0.892 | 0.794 | 1.539 | 2.149 |
+| 12 | B | 800 | 0 | 0 | 0.7040 | 1136.30 | 6.984 | 6.295 | 12.259 | 18.236 |
+| 12 | C | 800 | 0 | 0 | 2.1745 | 367.90 | 21.652 | 21.453 | 25.661 | 31.768 |
+| 12 | D | 800 | 0 | 0 | 2.1616 | 370.10 | 21.497 | 21.357 | 25.246 | 27.416 |
+| 12 | E-statement | 800 | 0 | 0 | 0.2648 | 3020.79 | 2.601 | 2.436 | 3.952 | 5.968 |
+| 12 | E-limits | 800 | 0 | 0 | 0.2226 | 3593.14 | 2.163 | 2.030 | 3.642 | 5.765 |
 
-В итоговом прогоне выполнено 9 600 запросов, включая 4 800 новых переводов. После каждого из 12 сценариев сверка вернула ноль нарушений. Для каждого пула после A в БД было 52 000 операций, после B — 52 800, после C — 53 600, после D и обоих чтений E — 54 400. В конце каждого профиля было 108 800 проводок.
+All 9,600 requests succeeded, including 4,800 new transfers. Reconciliation found zero violations after each scenario. Per pool the operation count progressed from 52,000 after A through 52,800 after B and 53,600 after C to 54,400 after D and both E reads, ending with 108,800 entries.
 
-Увеличение пула с 4 до 12 соединений при восьми клиентах повысило пропускную способность независимых переводов с 831 до 1 136 запросов/с. При этом p99 вырос с 12,83 до 18,24 мс. С общим источником результат почти не изменился (365 и 368 запросов/с). Запросы к одному счёту ожидают одну и ту же блокировку строки. Эти показатели не определяют оптимальный размер пула для другого оборудования или распределения запросов.
+Increasing pool size raised independent throughput while p99 rose from 12.83 to 18.24 ms. Shared-source throughput stayed near 365–368 requests/s as writers waited on one row. One run per configuration cannot establish capacity or optimal pool size.
 
-## Планы PostgreSQL
+## Query plans
 
-[TestQueryPlans](../tests/integration/plans_test.go) перехватывает фактический SQL и параметры pgx, затем выполняет EXPLAIN (ANALYZE, BUFFERS). Запрос перед анализом уже выполнялся, поэтому данные могли оставаться в кеше. Таблица показывает время выполнения на сервере и число обращений к буферам shared hit в корневом узле. Повторные обращения к одному блоку учитываются отдельно.
+[TestQueryPlans](../tests/integration/plans_test.go) captures pgx SQL and parameters and runs EXPLAIN (ANALYZE, BUFFERS) after execution. Data may be cached. Root shared hits include repeated visits. Server execution time differs from client latency.
 
-| Запрос | Основной путь доступа | Время, мс | shared hit |
+| Query | Access path | ms | Shared hits |
 |---|---|---:|---:|
-| Баланс | accounts_pkey | 0,028 | 3 |
-| Выписка, 20 строк | entries_history, operations_pkey, accounts_pkey | 0,124 | 67 |
-| История владельца, исходный запрос | operations_history и коррелированный EXISTS | 26,185 | 38 552 |
-| История владельца, новый запрос | accounts_owner_history и BitmapOr по двум направлениям | 0,337 | 109 |
-| Дневная сумма при переводе | Bitmap Heap Scan через operations_outgoing | 0,917 | 153 |
-| Лимиты с проверкой владельца | accounts_pkey и operations_outgoing | 5,232 | 156 |
-| Дневная сумма с экспериментальным индексом | Index Only Scan, Heap Fetches 0 | 0,539 | 34 |
+| Balance | accounts_pkey | 0.028 | 3 |
+| Statement, 20 entries | entries_history, operations_pkey, accounts_pkey | 0.124 | 67 |
+| Previous owner history | operations_history and correlated EXISTS | 26.185 | 38552 |
+| Current owner history | accounts_owner_history and directional BitmapOr | 0.337 | 109 |
+| Daily spend | Bitmap Heap Scan via operations_outgoing | 0.917 | 153 |
+| Limits with ownership | accounts_pkey and operations_outgoing | 5.232 | 156 |
+| Experimental daily index | Index Only Scan, zero heap fetches | 0.539 | 34 |
 
-Для сравнения истории использован метод History.Operations из коммита 108faca и текущая реализация с одинаковым генератором данных в отдельных контейнерах. У пользователя два счёта. Исходный запрос шёл от общего индекса по дате и проверял доступ для каждой операции. Чтобы получить 20 результатов, PostgreSQL выполнил 19 026 проверок и отбросил 19 006 строк. Новый запрос соединяет операции со счетами владельца. План объединяет operations_outgoing и operations_incoming через BitmapOr. DISTINCT устраняет дубли переводов между своими счетами. Административный список не требует этого соединения.
+History.Operations at 108faca and the current query used separate containers with the same generator. For an owner with two accounts the old query checked 19,026 candidates and discarded 19,006 to return 20. The new join starts from owned accounts, combines operations_outgoing and operations_incoming via BitmapOr and removes self-transfer duplicates with DISTINCT. Larger histories may increase sort and deduplication cost. The admin list can use operations_history directly.
 
-На счетах с большой историей сортировка и удаление дублей могут стоить дороже. Размеры данных, статистика и кеш влияют на выбор плана. Время одного EXPLAIN не является процентилем HTTP-запроса.
+## Index choices
 
-## Выбор индексов
+Leading equality columns narrow owner, account and directional lookups. Date and UUID stabilize ties. Unique indexes already cover IDs, normalized email, operation/account pairs, scoped keys and original references.
 
-- В accounts_owner_history первым идёт владелец, в entries_history — счёт, в индексах направлений — источник или получатель. Равенство по первому столбцу ограничивает диапазон. Дата и UUID дают стабильный порядок при совпадении временных меток. Общий operations_history поддерживает чтение последних операций без фильтра владельца.
-- Первичные и уникальные ключи уже индексируют UUID, нормализованный email, пару операции и счёта проводки, область ключа идемпотентности и ссылку на исходный перевод. Второй индекс с тем же префиксом для поиска проводок одной операции не понадобился.
-- В одноразовой БД проверен частичный индекс по (source_account_id, created_at) INCLUDE (amount) WHERE operation_type = 'transfer'. Он сократил обращения к буферам для 5 000 переводов после VACUUM. Для свежих записей возможны дополнительные обращения к таблице. Индекс охватил бы 50 000 из 52 000 операций, увеличивая объём хранения, WAL и стоимость каждой вставки перевода. В миграции его не добавляли. Влияние на запись под нагрузкой отдельно не измерялось.
-- Для маленьких таблиц и запросов, читающих большую долю строк, PostgreSQL может предпочесть Sequential Scan. Полная финансовая сверка должна учитывать весь журнал. Сам по себе последовательный проход не служит основанием для нового индекса.
+A disposable partial index on `(source_account_id, created_at) INCLUDE (amount) WHERE operation_type = 'transfer'` reduced buffer visits after vacuum. Fresh rows may require heap checks. It would cover 50,000 of 52,000 operations and add storage, WAL and insert work. Write impact was unmeasured, so migrations omit it. Sequential scans can be appropriate for small tables and full reconciliation.

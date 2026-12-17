@@ -1,0 +1,1278 @@
+openapi: "3.0.3"
+info:
+  title: "GoBank"
+  version: "1.0.0"
+  description: "Virtual RUB, integer kopecks. Register, log in, then paste access_token into Authorize. Use a new Idempotency-Key for each financial command. Daily spending resets at 00:00 UTC. Lists use descending creation time and UUID."
+servers:
+  -
+    url: "/"
+security:
+  -
+    bearerAuth: []
+paths:
+  /health/live:
+    get:
+      tags:
+        - "Service"
+      summary: "Check process liveness"
+      operationId: "getHealthLive"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/live"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+      security: []
+  /health/ready:
+    get:
+      tags:
+        - "Service"
+      summary: "Check PostgreSQL connectivity"
+      operationId: "getHealthReady"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ready"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+      security: []
+  /metrics:
+    get:
+      tags:
+        - "Service"
+      summary: "Scrape Prometheus metrics"
+      operationId: "getMetrics"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            text/plain:
+              schema:
+                type: "string"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+      security: []
+  /api/v1/auth/register:
+    post:
+      tags:
+        - "auth"
+      summary: "Register a user"
+      operationId: "postApiV1AuthRegister"
+      responses:
+        "201":
+          description: "Created"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "409":
+          $ref: "#/components/responses/Error409"
+        "413":
+          $ref: "#/components/responses/Error413"
+        "415":
+          $ref: "#/components/responses/Error415"
+        "429":
+          $ref: "#/components/responses/Error429"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Credentials"
+  /api/v1/auth/login:
+    post:
+      tags:
+        - "auth"
+      summary: "Issue a short-lived access token"
+      operationId: "postApiV1AuthLogin"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Token"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "413":
+          $ref: "#/components/responses/Error413"
+        "415":
+          $ref: "#/components/responses/Error415"
+        "429":
+          $ref: "#/components/responses/Error429"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Credentials"
+  /api/v1/users/me:
+    get:
+      tags:
+        - "users"
+      summary: "Read the authenticated profile"
+      operationId: "getApiV1UsersMe"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+  /api/v1/accounts:
+    post:
+      tags:
+        - "accounts"
+      summary: "Open a zero-balance RUB account"
+      operationId: "postApiV1Accounts"
+      responses:
+        "201":
+          description: "Created"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Account"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "413":
+          $ref: "#/components/responses/Error413"
+        "415":
+          $ref: "#/components/responses/Error415"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Empty"
+    get:
+      tags:
+        - "accounts"
+      summary: "List owned accounts"
+      operationId: "getApiV1Accounts"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccountPage"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+      parameters:
+        -
+          $ref: "#/components/parameters/limit"
+        -
+          $ref: "#/components/parameters/offset"
+  /api/v1/accounts/{id}:
+    get:
+      tags:
+        - "accounts"
+      summary: "Read an owned account"
+      operationId: "getApiV1AccountsId"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Account"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+      parameters:
+        -
+          $ref: "#/components/parameters/id"
+  /api/v1/accounts/{id}/balance:
+    get:
+      tags:
+        - "accounts"
+      summary: "Read the current balance"
+      operationId: "getApiV1AccountsIdBalance"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Balance"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+      parameters:
+        -
+          $ref: "#/components/parameters/id"
+  /api/v1/accounts/{id}/limits:
+    get:
+      tags:
+        - "accounts"
+      summary: "Read outgoing limits and UTC reset time"
+      operationId: "getApiV1AccountsIdLimits"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Limits"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+      parameters:
+        -
+          $ref: "#/components/parameters/id"
+  /api/v1/accounts/{id}/statement:
+    get:
+      tags:
+        - "accounts"
+      summary: "List signed postings for an owned account"
+      operationId: "getApiV1AccountsIdStatement"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EntryPage"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+      parameters:
+        -
+          $ref: "#/components/parameters/id"
+        -
+          $ref: "#/components/parameters/limit"
+        -
+          $ref: "#/components/parameters/offset"
+        -
+          $ref: "#/components/parameters/from"
+        -
+          $ref: "#/components/parameters/to"
+        -
+          $ref: "#/components/parameters/type"
+  /api/v1/transfers:
+    post:
+      tags:
+        - "transfers"
+      summary: "Transfer RUB between distinct user accounts"
+      operationId: "postApiV1Transfers"
+      responses:
+        "200":
+          description: "Idempotent replay of the original operation"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Operation"
+        "201":
+          description: "Created"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Operation"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "409":
+          $ref: "#/components/responses/Error409"
+        "413":
+          $ref: "#/components/responses/Error413"
+        "415":
+          $ref: "#/components/responses/Error415"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Transfer"
+      parameters:
+        -
+          $ref: "#/components/parameters/Idempotency-Key"
+    get:
+      tags:
+        - "transfers"
+      summary: "List participating transfers"
+      operationId: "getApiV1Transfers"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OperationPage"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+      parameters:
+        -
+          $ref: "#/components/parameters/limit"
+        -
+          $ref: "#/components/parameters/offset"
+        -
+          $ref: "#/components/parameters/from"
+        -
+          $ref: "#/components/parameters/to"
+        -
+          name: "type"
+          in: "query"
+          schema:
+            type: "string"
+            enum:
+              - "transfer"
+  /api/v1/transfers/{id}:
+    get:
+      tags:
+        - "transfers"
+      summary: "Read one transfer"
+      operationId: "getApiV1TransfersId"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Operation"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+      parameters:
+        -
+          $ref: "#/components/parameters/id"
+  /api/v1/operations:
+    get:
+      tags:
+        - "operations"
+      summary: "List participating operations"
+      operationId: "getApiV1Operations"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OperationPage"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+      parameters:
+        -
+          $ref: "#/components/parameters/limit"
+        -
+          $ref: "#/components/parameters/offset"
+        -
+          $ref: "#/components/parameters/from"
+        -
+          $ref: "#/components/parameters/to"
+        -
+          $ref: "#/components/parameters/type"
+  /api/v1/operations/{id}:
+    get:
+      tags:
+        - "operations"
+      summary: "Read one operation"
+      operationId: "getApiV1OperationsId"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Operation"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+      parameters:
+        -
+          $ref: "#/components/parameters/id"
+  /api/v1/admin/operations:
+    get:
+      tags:
+        - "Administration"
+      summary: "List all operations"
+      operationId: "getApiV1AdminOperations"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OperationPage"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+      description: "Requires the admin role."
+      parameters:
+        -
+          $ref: "#/components/parameters/limit"
+        -
+          $ref: "#/components/parameters/offset"
+        -
+          $ref: "#/components/parameters/from"
+        -
+          $ref: "#/components/parameters/to"
+        -
+          $ref: "#/components/parameters/type"
+  /api/v1/admin/operations/{id}:
+    get:
+      tags:
+        - "Administration"
+      summary: "Read one operation"
+      operationId: "getApiV1AdminOperationsId"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Operation"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+      description: "Requires the admin role."
+      parameters:
+        -
+          $ref: "#/components/parameters/id"
+  /api/v1/admin/accounts:
+    get:
+      tags:
+        - "Administration"
+      summary: "List all accounts"
+      operationId: "getApiV1AdminAccounts"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccountPage"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+      description: "Requires the admin role."
+      parameters:
+        -
+          $ref: "#/components/parameters/limit"
+        -
+          $ref: "#/components/parameters/offset"
+  /api/v1/admin/users:
+    get:
+      tags:
+        - "Administration"
+      summary: "List all users"
+      operationId: "getApiV1AdminUsers"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserPage"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+      description: "Requires the admin role."
+      parameters:
+        -
+          $ref: "#/components/parameters/limit"
+        -
+          $ref: "#/components/parameters/offset"
+  /api/v1/admin/accounts/{id}/top-ups:
+    post:
+      tags:
+        - "Administration"
+      summary: "Fund a user account from the system account"
+      operationId: "postApiV1AdminAccountsIdTopUps"
+      responses:
+        "200":
+          description: "Idempotent replay of the original operation"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Operation"
+        "201":
+          description: "Created"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Operation"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "409":
+          $ref: "#/components/responses/Error409"
+        "413":
+          $ref: "#/components/responses/Error413"
+        "415":
+          $ref: "#/components/responses/Error415"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+      description: "Requires the admin role."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Funding"
+      parameters:
+        -
+          $ref: "#/components/parameters/id"
+        -
+          $ref: "#/components/parameters/Idempotency-Key"
+  /api/v1/admin/transfers/{id}/reversal:
+    post:
+      tags:
+        - "Administration"
+      summary: "Reverse a transfer once in full"
+      operationId: "postApiV1AdminTransfersIdReversal"
+      responses:
+        "200":
+          description: "Idempotent replay of the original operation"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Operation"
+        "201":
+          description: "Created"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Operation"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "409":
+          $ref: "#/components/responses/Error409"
+        "413":
+          $ref: "#/components/responses/Error413"
+        "415":
+          $ref: "#/components/responses/Error415"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+      description: "Requires the admin role."
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Empty"
+      parameters:
+        -
+          $ref: "#/components/parameters/id"
+        -
+          $ref: "#/components/parameters/Idempotency-Key"
+  /api/v1/admin/reconciliation:
+    get:
+      tags:
+        - "Administration"
+      summary: "Inspect financial consistency without modifying data"
+      operationId: "getApiV1AdminReconciliation"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Report"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+      description: "Requires the admin role."
+components:
+  securitySchemes:
+    bearerAuth:
+      type: "http"
+      scheme: "bearer"
+      bearerFormat: "JWT"
+  parameters:
+    id:
+      name: "id"
+      in: "path"
+      required: true
+      schema:
+        type: "string"
+        format: "uuid"
+      description: "id"
+    limit:
+      name: "limit"
+      in: "query"
+      required: false
+      schema:
+        type: "integer"
+        minimum: 1
+        maximum: 100
+        default: 20
+      description: "limit"
+    offset:
+      name: "offset"
+      in: "query"
+      required: false
+      schema:
+        type: "integer"
+        minimum: 0
+        maximum: 2147483647
+        default: 0
+      description: "offset"
+    from:
+      name: "from"
+      in: "query"
+      required: false
+      schema:
+        type: "string"
+        format: "date-time"
+      description: "Inclusive RFC3339 bound, microsecond precision"
+    to:
+      name: "to"
+      in: "query"
+      required: false
+      schema:
+        type: "string"
+        format: "date-time"
+      description: "Exclusive RFC3339 bound, microsecond precision"
+    type:
+      name: "type"
+      in: "query"
+      required: false
+      schema:
+        type: "string"
+        enum:
+          - "transfer"
+          - "top_up"
+          - "reversal"
+      description: "type"
+    Idempotency-Key:
+      name: "Idempotency-Key"
+      in: "header"
+      required: true
+      schema:
+        type: "string"
+        pattern: "^[A-Za-z0-9._-]{1,128}$"
+      description: "Unique per actor and operation type. Reuse unchanged on retry."
+  responses:
+    Error400:
+      description: "Invalid input or idempotency key"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Error401:
+      description: "Invalid credentials or bearer token"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Error403:
+      description: "Administrator required"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Error404:
+      description: "Resource missing or outside caller scope"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Error409:
+      description: "Conflict with an existing record, balance, limit or idempotency key"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Error413:
+      description: "Request exceeds 1 MiB"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Error415:
+      description: "Expected application/json"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Error429:
+      description: "Too many authentication attempts"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Error500:
+      description: "Internal error"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Error503:
+      description: "Dependency unavailable or request timed out"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+  schemas:
+    Credentials:
+      type: "object"
+      additionalProperties: false
+      required:
+        - "email"
+        - "password"
+      properties:
+        email:
+          type: "string"
+          format: "email"
+          maxLength: 254
+          example: "alice@example.org"
+        password:
+          type: "string"
+          format: "password"
+          minLength: 8
+          maxLength: 72
+          description: "At most 72 UTF-8 bytes. Nonblank."
+    User:
+      type: "object"
+      additionalProperties: false
+      required:
+        - "id"
+        - "email"
+        - "role"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        email:
+          type: "string"
+          format: "email"
+        role:
+          type: "string"
+          enum:
+            - "user"
+            - "admin"
+    Token:
+      type: "object"
+      additionalProperties: false
+      required:
+        - "access_token"
+        - "token_type"
+      properties:
+        access_token:
+          type: "string"
+        token_type:
+          type: "string"
+          enum:
+            - "Bearer"
+    Account:
+      type: "object"
+      additionalProperties: false
+      required:
+        - "id"
+        - "user_id"
+        - "account_type"
+        - "currency"
+        - "balance_kopecks"
+        - "created_at"
+        - "updated_at"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        user_id:
+          type: "string"
+          description: "Owner UUID or an empty string for the system account"
+          oneOf:
+            -
+              type: "string"
+              format: "uuid"
+            -
+              type: "string"
+              enum:
+                - ""
+        account_type:
+          type: "string"
+          enum:
+            - "user"
+            - "system"
+        currency:
+          type: "string"
+          enum:
+            - "RUB"
+        balance_kopecks:
+          type: "integer"
+          format: "int64"
+          description: "Integer RUB kopecks"
+        created_at:
+          type: "string"
+          format: "date-time"
+        updated_at:
+          type: "string"
+          format: "date-time"
+    Balance:
+      type: "object"
+      additionalProperties: false
+      required:
+        - "account_id"
+        - "currency"
+        - "balance_kopecks"
+      properties:
+        account_id:
+          type: "string"
+          format: "uuid"
+        currency:
+          type: "string"
+          enum:
+            - "RUB"
+        balance_kopecks:
+          type: "integer"
+          format: "int64"
+          description: "Integer RUB kopecks"
+          example: 800000
+    Limits:
+      type: "object"
+      additionalProperties: false
+      required:
+        - "min_amount_kopecks"
+        - "max_amount_kopecks"
+        - "daily_limit_kopecks"
+        - "spent_kopecks"
+        - "remaining_kopecks"
+        - "resets_at"
+      properties:
+        min_amount_kopecks:
+          type: "integer"
+          format: "int64"
+          description: "Integer RUB kopecks"
+        max_amount_kopecks:
+          type: "integer"
+          format: "int64"
+          description: "Integer RUB kopecks"
+        daily_limit_kopecks:
+          type: "integer"
+          format: "int64"
+          description: "Integer RUB kopecks"
+        spent_kopecks:
+          type: "integer"
+          format: "int64"
+          description: "Integer RUB kopecks"
+        remaining_kopecks:
+          type: "integer"
+          format: "int64"
+          description: "Integer RUB kopecks"
+        resets_at:
+          type: "string"
+          format: "date-time"
+    Transfer:
+      type: "object"
+      additionalProperties: false
+      required:
+        - "source_account_id"
+        - "destination_account_id"
+        - "amount"
+      properties:
+        source_account_id:
+          type: "string"
+          format: "uuid"
+          example: "11111111-1111-4111-8111-111111111111"
+        destination_account_id:
+          type: "string"
+          format: "uuid"
+          example: "22222222-2222-4222-8222-222222222222"
+        amount:
+          type: "integer"
+          format: "int64"
+          description: "Integer RUB kopecks"
+          minimum: 1
+          maximum: 100000000
+          example: 200000
+    Funding:
+      type: "object"
+      additionalProperties: false
+      required:
+        - "amount"
+      properties:
+        amount:
+          type: "integer"
+          format: "int64"
+          description: "Integer RUB kopecks"
+          minimum: 1
+          maximum: 100000000
+          example: 1000000
+    Empty:
+      type: "object"
+      additionalProperties: false
+      example: {}
+    Operation:
+      type: "object"
+      additionalProperties: false
+      required:
+        - "id"
+        - "operation_type"
+        - "destination_account_id"
+        - "amount_kopecks"
+        - "currency"
+        - "created_at"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        operation_type:
+          type: "string"
+          enum:
+            - "transfer"
+            - "top_up"
+            - "reversal"
+        source_account_id:
+          type: "string"
+          format: "uuid"
+          description: "Hidden for user-facing top-ups"
+        destination_account_id:
+          type: "string"
+          format: "uuid"
+        amount_kopecks:
+          type: "integer"
+          format: "int64"
+          description: "Integer RUB kopecks"
+          minimum: 1
+          maximum: 100000000
+          example: 200000
+        currency:
+          type: "string"
+          enum:
+            - "RUB"
+        created_at:
+          type: "string"
+          format: "date-time"
+        initiated_by:
+          type: "string"
+          format: "uuid"
+          description: "Admin views only"
+        original_operation_id:
+          type: "string"
+          format: "uuid"
+          description: "Reversals only"
+      example:
+        id: "33333333-3333-4333-8333-333333333333"
+        operation_type: "transfer"
+        source_account_id: "11111111-1111-4111-8111-111111111111"
+        destination_account_id: "22222222-2222-4222-8222-222222222222"
+        amount_kopecks: 200000
+        currency: "RUB"
+        created_at: "2026-01-02T03:04:05Z"
+    Entry:
+      type: "object"
+      additionalProperties: false
+      required:
+        - "account_id"
+        - "operation_id"
+        - "operation_type"
+        - "amount_delta_kopecks"
+        - "currency"
+        - "created_at"
+      properties:
+        account_id:
+          type: "string"
+          format: "uuid"
+        operation_id:
+          type: "string"
+          format: "uuid"
+        operation_type:
+          type: "string"
+          enum:
+            - "transfer"
+            - "top_up"
+            - "reversal"
+        amount_delta_kopecks:
+          type: "integer"
+          format: "int64"
+          description: "Integer RUB kopecks"
+        currency:
+          type: "string"
+          enum:
+            - "RUB"
+        created_at:
+          type: "string"
+          format: "date-time"
+    Report:
+      type: "object"
+      additionalProperties: false
+      required:
+        - "consistent"
+        - "total_violations"
+        - "violations"
+      properties:
+        consistent:
+          type: "boolean"
+        total_violations:
+          type: "integer"
+          format: "int64"
+        violations:
+          type: "array"
+          items:
+            type: "object"
+            additionalProperties: false
+            required:
+              - "invariant"
+              - "object_id"
+            properties:
+              invariant:
+                type: "string"
+              object_id:
+                type: "string"
+          maxItems: 100
+    Problem:
+      type: "object"
+      additionalProperties: false
+      required:
+        - "code"
+        - "message"
+        - "request_id"
+      properties:
+        code:
+          type: "string"
+          example: "INSUFFICIENT_FUNDS"
+        message:
+          type: "string"
+          example: "Insufficient funds"
+        request_id:
+          type: "string"
+    UserPage:
+      type: "object"
+      additionalProperties: false
+      required:
+        - "items"
+        - "limit"
+        - "offset"
+      properties:
+        items:
+          type: "array"
+          items:
+            $ref: "#/components/schemas/User"
+        limit:
+          type: "integer"
+          format: "int64"
+        offset:
+          type: "integer"
+          format: "int64"
+    AccountPage:
+      type: "object"
+      additionalProperties: false
+      required:
+        - "items"
+        - "limit"
+        - "offset"
+      properties:
+        items:
+          type: "array"
+          items:
+            $ref: "#/components/schemas/Account"
+        limit:
+          type: "integer"
+          format: "int64"
+        offset:
+          type: "integer"
+          format: "int64"
+    OperationPage:
+      type: "object"
+      additionalProperties: false
+      required:
+        - "items"
+        - "limit"
+        - "offset"
+      properties:
+        items:
+          type: "array"
+          items:
+            $ref: "#/components/schemas/Operation"
+        limit:
+          type: "integer"
+          format: "int64"
+        offset:
+          type: "integer"
+          format: "int64"
+    EntryPage:
+      type: "object"
+      additionalProperties: false
+      required:
+        - "items"
+        - "limit"
+        - "offset"
+      properties:
+        items:
+          type: "array"
+          items:
+            $ref: "#/components/schemas/Entry"
+        limit:
+          type: "integer"
+          format: "int64"
+        offset:
+          type: "integer"
+          format: "int64"
+    live:
+      type: "object"
+      additionalProperties: false
+      required:
+        - "status"
+      properties:
+        status:
+          type: "string"
+          enum:
+            - "live"
+    ready:
+      type: "object"
+      additionalProperties: false
+      required:
+        - "status"
+      properties:
+        status:
+          type: "string"
+          enum:
+            - "ready"

@@ -28,7 +28,6 @@ jobs:
       - run: make build
       - run: make vulncheck
       - name: Validate OpenAPI
-        if: hashFiles('api/openapi.yaml') != ''
         run: npx --yes @apidevtools/swagger-cli@4.0.4 validate api/openapi.yaml
       - name: Build Docker image and exercise Compose
         run: make smoke

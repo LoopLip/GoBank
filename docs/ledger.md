@@ -1,19 +1,9 @@
-# Финансовый журнал
+# Ledger storage
 
-Все суммы выражены в копейках RUB. Операция на 200 000 копеек создаёт проводку −200 000 по исходному счёту и +200 000 по целевому. Общий остаток с учётом системного счёта сохраняется. При нулевых начальных остатках баланс каждого счёта должен совпадать с суммой его проводок.
+An operation references its initiator and two distinct accounts. Only a reversal references an original operation. A unique constraint prevents a second reference. Entries reference an operation and an account, with a unique pair and a nonzero signed delta. scripts/grants.sql permits the application to read and append history. The table owner retains broader privileges.
 
-## Гарантии PostgreSQL
+Operation.Entries produces opposite deltas. Operation.Balances validates account identities, types, currency and both resulting bounds before addition. Transfers and reversals use two user accounts. A top-up debits the system account.
 
-Операция связывает два разных существующих счёта и инициатора. Допустимая сумма составляет от 1 до 100 000 000 копеек. Баланс пользователя лежит в диапазоне от 0 до 10¹² копеек, системный баланс ограничен по модулю 10¹⁵ копеек. Системный счёт служит источником виртуальных средств. Его отрицательный остаток отражает объём пополнений.
+AppendOperation takes pgx.Tx and inserts the operation and both entries with a shared timestamp in one SQL statement. Ledger.Post also updates the two balances. The caller must lock accounts first and commit the key and posting together.
 
-Внешние ключи связывают проводки с операциями и счетами. Пара операции и счёта уникальна, дельта ненулевая. Только reversal содержит ссылку на исходную операцию. Ссылка уникальна. Скрипт grants.sql выдаёт отдельной роли приложения права на чтение и добавление строк журнала без изменения или удаления истории. Владелец таблиц сохраняет более широкие права.
-
-## Граница транзакции
-
-Operation.Entries проверяет поля операции и формирует две противоположные дельты. Operation.Balances проверяет стороны, типы счетов, валюту и допустимость обоих результатов до сложения. Для transfer и reversal обе стороны пользовательские. Для top_up источником служит системный счёт.
-
-AppendOperation получает pgx.Tx и вставляет операцию и обе проводки одним SQL-запросом с общей временной меткой. Вызов сам по себе не обновляет остатки. Сервис, выполняющий денежную команду, обязан в одной транзакции проверить полномочия, заблокировать счета, проверить ограничения, сохранить журнал и соответствующие остатки, связать ключ идемпотентности и проверить результат COMMIT. При ошибке до фиксации требуется откат. Компенсация требует отдельной проверки исходного перевода, его суммы и обратного направления.
-
-## Независимая сверка
-
-Построчные CHECK и UNIQUE не гарантируют наличие ровно двух проводок и совпадение остатков с журналом при произвольной записи SQL. Для независимой сверки нужен единый снимок данных. На нём следует проверить число, стороны, знаки и суммы проводок, остатки каждого счёта, нулевой общий итог, валюту, ссылки компенсаций и ключи идемпотентности. Суммы BIGINT следует сравнивать в PostgreSQL без сужения агрегатов до int64.
+Row constraints alone cannot guarantee exactly two entries or equality between balances and ledger sums. [Reconciliation](financial-invariants.md) checks cross-row invariants on a single snapshot. PostgreSQL can sum BIGINT values as numeric without narrowing aggregate results to int64.

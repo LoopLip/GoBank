@@ -47,6 +47,21 @@ services:
       timeout: 3s
       retries: 10
 
+  swagger:
+    profiles: [docs]
+    image: swaggerapi/swagger-ui:v5.17.14@sha256:cb968cc70260c6027b44f227d054a0f12381736e9ab628ef6b6070a19fdf2172
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      URL: /openapi.yaml
+      VALIDATOR_URL: none
+    ports:
+      - "127.0.0.1:${SWAGGER_PORT:-8081}:8081"
+    volumes:
+      - ./api/openapi.yaml:/usr/share/nginx/html/openapi.yaml:ro
+      - ./api/proxy.conf:/etc/nginx/conf.d/proxy.conf:ro
+
   prometheus:
     profiles: [monitoring]
     image: prom/prometheus@sha256:5ce7540c3c00ef4ab0c9d2c995c6a5b9c421f44b4a115d97a2c7af3b1c21cbb0

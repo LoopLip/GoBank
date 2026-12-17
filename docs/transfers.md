@@ -1,38 +1,31 @@
-# Транзакционные переводы
+# Transfers and history
 
-POST /api/v1/transfers требует Bearer JWT, Idempotency-Key и JSON с полями source_account_id, destination_account_id и amount. Сумма задаётся целым числом копеек RUB. Сервер определяет инициатора по токену. Успешный перевод возвращает 201, повтор — 200 с исходной операцией. В ответе сумма называется amount_kopecks.
+POST /api/v1/transfers requires a Bearer token, Idempotency-Key and JSON source_account_id, destination_account_id and amount in integer RUB kopecks. The token determines the actor. The response exposes amount_kopecks. See the [request example](../README.md).
 
-## Лимиты и история
+## Idempotency
 
-GET /api/v1/accounts/{id}/limits показывает минимум и максимум одного перевода, дневной лимит, расход, остаток лимита в копейках и время сброса resets_at. По умолчанию допустимы суммы от 1 до 100 000 000 копеек при дневном лимите 500 000 000 копеек на счёт. Все экземпляры API должны использовать одинаковые настройки.
+Use one key matching `^[A-Za-z0-9._-]{1,128}$` per logical command. The versioned SHA-256 transfer fingerprint covers actor, type, currency, account UUIDs and amount encoded in big-endian order. JSON formatting is irrelevant.
 
-Учитываются только успешные исходящие transfer за календарные сутки UTC, включая переводы между собственными счетами. Пополнения, входящие переводы и компенсации расход не увеличивают. Возврат не восстанавливает использованный лимит. При превышении остатка сервер возвращает 409 TRANSFER_LIMIT_EXCEEDED.
+```mermaid
+flowchart TD
+  Start[Reserve actor + type + key] --> Insert{Inserted?}
+  Insert -->|Yes| Apply[Validate and post]
+  Apply -->|Commit| Created[201 Created]
+  Apply -->|Rollback| Free[Release reservation]
+  Insert -->|No| Lookup[Read committed operation in next statement]
+  Lookup --> Same{Matching fingerprint?}
+  Same -->|Yes| Replay[200 Original operation]
+  Same -->|No| Conflict[409 IDEMPOTENCY_CONFLICT]
+```
 
-GET /api/v1/operations и GET /api/v1/transfers возвращают операции участника и только переводы соответственно. Добавьте /{id} для просмотра одной записи. Перевод между своими счетами появляется в списке один раз. GET /api/v1/accounts/{id}/statement возвращает проводки владельца со знаковой суммой amount_delta_kopecks. Чужие ресурсы возвращают 404.
+INSERT ON CONFLICT DO NOTHING may wait for a competing transaction. The deferred foreign key allows the reservation to reference a preallocated operation UUID before posting. Only success persists the reservation.
 
-Для списков операций и выписок доступны type (transfer, top_up или reversal), from и to. Для /transfers допустим только transfer. Временные границы задаются в RFC 3339 с точностью до микросекунд. Начало включено, конец исключён. Например, GET /api/v1/operations?from=2026-01-01T00:00:00Z&to=2026-02-01T00:00:00Z возвращает страницу операций за январь UTC.
+## Usage and visibility
 
-Для администратора доступны GET /api/v1/admin/users, /api/v1/admin/accounts, /api/v1/admin/operations и /api/v1/admin/operations/{id}. Все списки упорядочены по убыванию времени создания и UUID. Параметр limit принимает значения от 1 до 100, по умолчанию 20. Начальный offset равен 0. Между запросами новые записи могут смещать страницы.
+GET /api/v1/accounts/{id}/limits returns per-transfer bounds, daily allowance, spent, remaining and resets_at. Defaults are 1 to 100,000,000 per transfer and 500,000,000 per source account per UTC day. Configure all instances identically. Only committed outgoing transfers count, including transfers between one's own accounts. Reversal leaves usage unchanged. Excess spending returns 409 TRANSFER_LIMIT_EXCEEDED.
 
-## Повтор запроса
+GET /api/v1/operations lists participant operations once each. GET /api/v1/transfers restricts results to transfers. Append /{id} for details. GET /api/v1/accounts/{id}/statement exposes signed amount_delta_kopecks per entry. Inaccessible resources return 404.
 
-Для одной команды используйте один и тот же Idempotency-Key при всех повторах. Допустим один заголовок длиной от 1 до 128 символов из набора A–Z, a–z, 0–9, точка, дефис и подчёркивание. Регистр значим. Область уникальности включает инициатора, тип операции и ключ.
+Filter history and statements by type (transfer, top_up or reversal), from inclusive and to exclusive in RFC 3339 with up to microsecond precision. Only transfer is valid for /transfers. Example for January UTC is `/api/v1/operations?from=2026-01-01T00:00:00Z&to=2026-02-01T00:00:00Z`.
 
-Отпечаток SHA-256 версии v1 включает тип transfer, валюту RUB, UUID инициатора, источника и получателя в двоичном виде и сумму в копейках в восьми байтах big-endian. Порядок полей JSON, пробелы, время запроса и новый идентификатор операции не влияют на результат.
-
-При совпадении отпечатка сервис возвращает исходную операцию с признаком Replayed без проверки текущих балансов и настроек лимитов. При других допустимых параметрах возникает IDEMPOTENCY_CONFLICT (HTTP 409). Откат освобождает ключ. Успешные ключи сохраняются без срока истечения.
-
-## Порядок выполнения
-
-1. Проверить ключ, UUID, различие счетов и технический диапазон суммы от 1 до 100 000 000 копеек.
-2. В транзакции READ COMMITTED зарезервировать ключ через INSERT ON CONFLICT DO NOTHING с заранее выделенным UUID операции. При конфликте после ожидания прочитать результат отдельным SELECT на новом снимке. Для нового ключа проверить настроенные границы суммы и заблокировать оба счёта через ORDER BY id FOR UPDATE независимо от направления перевода. Отложенный внешний ключ требует существования операции к моменту фиксации.
-3. После получения блокировок прочитать clock_timestamp() отдельным запросом. При ожидании блокировки время начала транзакции может относиться к предыдущим суткам.
-4. Проверить владельца источника, типы счетов, валюту, достаточность средств и допустимость итоговых остатков. Отдельным запросом на свежем снимке подсчитать расход источника за сутки UTC по времени из шага 3 и проверить оставшийся лимит. Та же метка времени записывается в журнал.
-5. Вставить операцию и две проводки. Изменить оба остатка с той же меткой времени, проверив соответствие дельтам и число обновлённых строк. Ошибка до фиксации приводит к откату всей транзакции.
-6. Вернуть операцию только после успешного COMMIT.
-
-## Конкурентный доступ
-
-На READ COMMITTED писатель, ожидающий освобождения строки, получает её актуальную версию после фиксации предшественника. Пока транзакция удерживает обе блокировки, другая транзакция не может изменить эти остатки. Это защищает расчёт по двум строкам при соблюдении общего протокола всеми писателями. Для агрегатных ограничений нужны дополнительные проверки.
-
-Единый порядок снижает риск взаимных блокировок. При SQLSTATE 40P01 или 40001 после отказа PostgreSQL повторяется вся транзакция с ограничением числа попыток и общего времени. Бизнес-ошибки не повторяются. Если связь оборвалась во время COMMIT, результат может быть неизвестен. Повторите команду с прежним ключом и теми же параметрами. Новый ключ может привести к повторному списанию.
+Administrators can query /api/v1/admin/users, /accounts and /operations under the same admin prefix, plus individual operations by UUID. Lists use descending creation time and UUID. limit defaults to 20 (1–100), offset to 0. Concurrent inserts can shift pages.

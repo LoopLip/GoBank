@@ -1,25 +1,20 @@
-# Локальная инфраструктура
+# Local infrastructure
 
-Скопируйте .env.example в .env в корне проекта. Заполните POSTGRES_PASSWORD, APP_DB_PASSWORD, JWT_SECRET и GRAFANA_PASSWORD четырьмя разными случайными значениями. Для каждого можно выполнить `node -p "require('node:crypto').randomBytes(32).toString('hex')"`. Используйте hex без специальных символов URL. Не включайте .env в Git.
+Follow the [setup instructions](../README.md). Compose reads .env automatically. Native commands use the process environment and need DATABASE_URL for database access. PostgreSQL is internal to Compose. The migration service runs as database owner. With APP_DB_PASSWORD configured, migrate up creates gobank_app if missing and applies scripts/grants.sql. The API connects as gobank_app. Changing .env does not rotate existing volume credentials for PostgreSQL or Grafana.
 
-- `make docker-up` собирает образ, запускает PostgreSQL, применяет миграции и ожидает готовности API на http://127.0.0.1:8080/health/ready.
-- `make monitoring-up` дополнительно запускает Prometheus на http://127.0.0.1:9090 и Grafana на http://127.0.0.1:3000/d/gobank. Логин admin, пароль из GRAFANA_PASSWORD. Порты можно изменить в .env.
-- `docker compose run --rm --no-deps migrations admin admin@example.org` создаёт администратора с вводом пароля в терминале.
-- `docker compose exec api reconcile` проверяет состояние журнала.
-- `make docker-down` останавливает сервисы, сохраняя тома. Пароли PostgreSQL и Grafana инициализируются при первом запуске. Изменение .env само по себе не меняет пароли в сохранённой базе.
+| Command | Effect |
+|---|---|
+| make docker-up | Build, migrate and wait for API readiness on HTTP_PORT (8080) |
+| make docs-up | Also serve Swagger UI on SWAGGER_PORT (8081) and proxy requests to the API |
+| make monitoring-up | Include Prometheus on PROMETHEUS_PORT (9090) and Grafana on GRAFANA_PORT (3000) |
+| make docker-down | Remove stack containers and retain named volumes |
+| make demo | Create a fresh admin, two users, two accounts, funding and a transfer |
+| make smoke | Use random credentials and a dynamic port in an isolated project, then remove its containers and volumes |
 
-Сервис миграций работает от владельца базы. При заданном APP_DB_PASSWORD команда migrate up создаёт роль gobank_app при её отсутствии и применяет scripts/grants.sql. API подключается от этой роли. Нативные команды Makefile используют переменные окружения текущего процесса, включая DATABASE_URL. Compose читает .env автоматически. PostgreSQL доступен только в сети Compose.
+Both scripts need Node.js 24. Smoke also checks replay, history, both statements, reversal, balances and reconciliation.
 
-## Тестовые данные
+## Metrics
 
-Для make demo и make smoke требуется Node.js 24. Команда make demo добавляет в работающий локальный стек администратора, двух пользователей, два счёта, пополнение и перевод. Учётные данные случайны, пароли не выводятся. Повторный запуск создаёт новый набор данных.
+Prometheus scrapes /metrics every five seconds. The GoBank dashboard shows throughput, errors, HTTP and transaction p95, operations, retries and PostgreSQL errors. Rate graphs require at least two samples. Labels use route templates and bounded codes. Never expose unauthenticated metrics or Prometheus publicly. Published ports bind to loopback.
 
-Команда make smoke создаёт отдельный проект Compose с временными паролями и автоматическим выбором порта. Сценарий проверяет также идемпотентный повтор, историю, обе выписки, возврат, балансы и сверку. После проверки удаляются контейнеры и тома только этого временного проекта.
-
-## Метрики
-
-Prometheus опрашивает GET /metrics каждые пять секунд. Дашборд GoBank показывает скорость запросов, ошибки, p95 задержки HTTP и транзакций, новые операции, ошибки переводов, повторы транзакций и ошибки PostgreSQL. Для графиков rate нужны как минимум две выборки. Метки содержат шаблоны маршрутов и ограниченные наборы кодов, без идентификаторов клиентов и операций.
-
-gobank_operations_total считает результаты HTTP-команд по типу операции и исходу created, replay или failed. Отказы INSUFFICIENT_FUNDS, TRANSFER_LIMIT_EXCEEDED и IDEMPOTENCY_CONFLICT доступны через gobank_http_errors_total по метке code. Транзакционные метрики относятся к попыткам записи через Runner, gobank_postgres_errors_total учитывает ошибки с SQLSTATE. Счётчики сбрасываются при перезапуске процесса. Для проверки денежных итогов используйте журнал и сверку.
-
-Публикуемые порты привязаны к loopback. Метрики и Prometheus доступны без авторизации. При внешнем развёртывании ограничьте доступ к ним и настройте HTTPS для API.
+gobank_operations_total counts created, replay and failed command outcomes by type. Inspect gobank_http_errors_total by code for INSUFFICIENT_FUNDS, TRANSFER_LIMIT_EXCEEDED and IDEMPOTENCY_CONFLICT. Transaction metrics cover Runner write attempts. gobank_postgres_errors_total counts SQLSTATE errors. Counters reset on process restart. Use reconciliation for financial checks.
